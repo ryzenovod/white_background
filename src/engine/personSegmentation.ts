@@ -57,7 +57,10 @@ export async function buildPersonMask(image: CanvasImageSource, width: number, h
       const fg = new Float32Array(bg.length);
       for (let i = 0; i < bg.length; i++) {
         if (!Number.isFinite(bg[i])) throw new Error('Некорректная вероятность маски');
-        fg[i] = Math.max(0, Math.min(1, 1 - bg[i]));
+        // Multiclass softmax leaves a small nonzero probability even on clear walls.
+        // Remove that noise floor before expanding the foreground.
+        const t = Math.max(0, Math.min(1, (1 - bg[i] - 0.10) / 0.30));
+        fg[i] = t * t * (3 - 2 * t);
       }
       mask = { width: w, height: h, data: expandForeground(fg, w, h, Math.max(1, Math.round(Math.max(w, h) * 0.006))) };
     });
