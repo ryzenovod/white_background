@@ -16,6 +16,7 @@ try{
    ['demo_team_meeting_1796029503121.jpg',[[.75,.14],[.49,.45],[.95,.59]],[[.79,.69],[.76,.84],[.10,.87],[.29,.51],[.428,.20],[.94,.865]]]
   ];
   const results=[];
+  const {graphRegions,detectMaterialTrim}=await import('/src/engine/materialTrim.ts');
 
   for(const [name,walls,objects] of specs){
     const img=new Image();img.src='/src/assets/images/'+name;await img.decode();
@@ -45,7 +46,11 @@ try{
     pc.drawImage(canvas,0,0,preview.width,preview.height);
     const after=preview.toDataURL('image/jpeg',0.65);
     const broad=walls.map(([x,y])=>{let bad=0,total=0;for(let dy=-18;dy<=18;dy++)for(let dx=-18;dx<=18;dx++){const i=(Math.round(y*(canvas.height-1))+dy)*canvas.width*4+(Math.round(x*(canvas.width-1))+dx)*4;const l=srgbToLab(out.output[i],out.output[i+1],out.output[i+2]);if(Math.abs(l.b)>7||Math.abs(l.a)>7||l.L<75)bad++;total++;}return {x,y,bad:bad/total};});
-    results.push({name,walls:walls.map(roi),objects:objects.map(roi),broad,coverage:out.wallCoveragePercent,before,after});
+    const rw=512,rh=Math.round(rw*canvas.height/canvas.width),L=new Float32Array(rw*rh),A=new Float32Array(rw*rh),B=new Float32Array(rw*rh),W=new Float32Array(rw*rh);
+    for(let y=0;y<rh;y++)for(let x=0;x<rw;x++){const i=(Math.round(y*(canvas.height-1)/(rh-1))*canvas.width+Math.round(x*(canvas.width-1)/(rw-1)))*4,j=y*rw+x,l=srgbToLab(original.data[i],original.data[i+1],original.data[i+2]);L[j]=l.L;A[j]=l.a;B[j]=l.b;W[j]=wallMask.data[Math.round(y/(rh-1)*(wallMask.height-1))*wallMask.width+Math.round(x/(rw-1)*(wallMask.width-1))];}
+    const tr=detectMaterialTrim(L,A,B,rw,rh,W);
+    const detail=objects.map(([x,y])=>{const i=Math.round(y*(rh-1))*rw+Math.round(x*(rw-1));return {x,y,L:L[i],A:A[i],B:B[i],trim:tr[i]};});
+    results.push({name,walls:walls.map(roi),objects:objects.map(roi),broad,detail,coverage:out.wallCoveragePercent,before,after});
   }
   return results;
  });
