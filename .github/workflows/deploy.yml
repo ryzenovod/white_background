@@ -2,7 +2,7 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [main, fix/person-protection]
+    branches: [main, fix/semantic-walls]
   workflow_dispatch:
 
 permissions:
@@ -32,26 +32,49 @@ jobs:
           bun-version: latest
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      - name: Install pinned local person segmentation runtime
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Convert original person model to CPU-only ONNX and verify parity
         run: |
-          bun add --exact @mediapipe/tasks-vision@0.10.21
-          mkdir -p public/vision/wasm
-          cp node_modules/@mediapipe/tasks-vision/wasm/* public/vision/wasm/
+          python -m pip install 'numpy==1.26.4' 'tensorflow-cpu==2.15.1' 'tf2onnx==1.16.1' 'onnx==1.16.2' 'onnxruntime==1.20.1' 'Pillow==11.1.0'
+          mkdir -p public/vision
           curl --fail --location --retry 3 -o public/vision/selfie_multiclass_256x256.tflite https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite
+          python -m tf2onnx.convert --tflite public/vision/selfie_multiclass_256x256.tflite --output public/vision/person.onnx --opset 17
+          python scripts/verify-person-model.py
+          rm public/vision/selfie_multiclass_256x256.tflite
+      - name: Install local scene segmentation
+        run: |
+          bun add --exact onnxruntime-web@1.31.1
+          mkdir -p public/vision/ort
+          cp node_modules/onnxruntime-web/dist/ort-wasm* public/vision/ort/
+          cp node_modules/onnxruntime-web/dist/ort.wasm.min.mjs public/vision/ort/
+          curl --fail --location --retry 3 -o public/vision/walls.onnx https://huggingface.co/JElvis/upernet-convnext-tiny-ade-onnx/resolve/a8e2807/model.onnx
+          curl --fail --location --retry 3 -o public/vision/UPERNET-LICENSE.txt https://huggingface.co/JElvis/upernet-convnext-tiny-ade-onnx/resolve/a8e2807/LICENSE
       - name: Test color correction
         run: bun test src/engine/colorCorrection.test.ts
       - name: Build
         run: bun run build
       - name: Browser smoke test for local person segmentation
         run: |
-          bun add --dev --exact playwright@1.51.1
-          bunx playwright install chromium
+          bun add --dev --exact playwright@1.65.1
+          bunx playwright install --with-deps chromium firefox webkit
           bun run dev -- --port 4173 > /tmp/white-background-vite.log 2>&1 &
           for i in $(seq 1 30); do
             curl -fsS http://localhost:4173/ >/dev/null && break
             sleep 1
           done
           node scripts/test-person-browser.mjs
+      - name: Test actual production site and ZIP export at GitHub Pages subpath
+        run: |
+          mkdir -p /tmp/pages-qa
+          ln -s "$PWD/dist" /tmp/pages-qa/white_background
+          python3 -m http.server 4174 --directory /tmp/pages-qa > /tmp/white-background-pages.log 2>&1 &
+          for i in $(seq 1 20); do
+            curl -fsS http://127.0.0.1:4174/white_background/ >/dev/null && break
+            sleep 1
+          done
+          node scripts/test-production.mjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

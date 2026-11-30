@@ -142,21 +142,27 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedPhoto]);
+  }, [selectedPhoto?.id, selectedPhoto?.file]);
 
   // Re-run local color-correction preview when settings, reference, or preview source change
   useEffect(() => {
     if (!previewSource) return;
     setIsRenderingPreview(true);
     const timer = window.setTimeout(() => {
-      const buffers = renderPreviewBuffers(
-        previewSource,
-        settings,
-        customWallSample,
-        referenceProfile?.wallSample ?? null
-      );
-      setRenderedPreview(buffers);
-      setIsRenderingPreview(false);
+      try {
+        const buffers = renderPreviewBuffers(
+          previewSource,
+          settings,
+          customWallSample,
+          referenceProfile?.wallSample ?? null
+        );
+        setRenderedPreview(buffers);
+      } catch (err) {
+        setRenderedPreview(null);
+        setPreviewError('Ошибка обработки: ' + (err instanceof Error ? err.message : 'неизвестная ошибка'));
+      } finally {
+        setIsRenderingPreview(false);
+      }
     }, 18);
 
     return () => window.clearTimeout(timer);
@@ -442,6 +448,13 @@ export default function App() {
         onDownloadZip={handleDownloadZip}
       />
 
+      {batchProgress.phase === 'completed' && batchProgress.zipBlobUrl && batchProgress.zipFileName && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-[#1B2638] text-sm" role="status">
+          <span>Архив готов: {batchProgress.processedCount} из {batchProgress.total} фото{batchProgress.failedCount > 0 ? ' · Ошибок: ' + batchProgress.failedCount : ''}</span>
+          <a href={batchProgress.zipBlobUrl} download={batchProgress.zipFileName} className="rounded bg-blue-600 px-3 py-2 text-white" data-testid="ready-zip">Скачать готовый ZIP</a>
+        </div>
+      )}
+      {batchProgress.phase === 'error' && <div role="alert" className="px-4 py-2 bg-red-950 text-red-200 text-sm">{batchProgress.errorMessage}</div>}
       {previewError && selectedPhoto && <div role="alert" className="px-4 py-2 bg-red-950 text-red-200 text-sm">{previewError}</div>}
       {activeTab === 'studio' ? (
         <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">

@@ -1,31 +1,64 @@
-import { chromium } from 'playwright';
+import {chromium} from 'playwright';
 import assert from 'node:assert/strict';
-const browser = await chromium.launch({headless:true,args:['--no-sandbox']});
-try {
-  const page=await browser.newPage();
-  page.on('console', msg=>console.log('browser',msg.type(),msg.text()));
-  page.on('pageerror', e=>console.log('pageerror',e.message));
-  await page.goto('http://localhost:4173/');
-  const results=await page.evaluate(async()=>{
-    const {buildPersonMask}=await import('/src/engine/personSegmentation.ts');
-    const {processImageBuffer,DEFAULT_SETTINGS}=await import('/src/engine/colorCorrection.ts');
-    const img=new Image();
-    img.src='/src/assets/images/demo_office_portrait_1796029501422.jpg';
-    await img.decode();
-    const mask=await buildPersonMask(img,img.naturalWidth,img.naturalHeight);
-    let foreground=0, background=0;
-    for(const v of mask.data){if(v>=0.2)foreground++;if(v<0.02)background++;}
-    const center=mask.data[Math.floor(mask.height*0.46)*mask.width+Math.floor(mask.width*0.5)];
-    const canvas=document.createElement('canvas');
-    canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
+const browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+try{
+ const page=await browser.newPage();
+ page.on('console',m=>console.log('browser',m.type(),m.text()));
+ page.on('pageerror',e=>console.log('pageerror',e.message));
+ await page.goto('http://localhost:4173/');
+ const results=await page.evaluate(async()=>{
+  const {buildWallMask}=await import('/src/engine/wallSegmentation.ts');
+  const {buildPersonMask}=await import('/src/engine/personSegmentation.ts');
+  const {processImageBuffer,DEFAULT_SETTINGS,srgbToLab}=await import('/src/engine/colorCorrection.ts');
+  const specs=[
+   ['demo_office_portrait_1796029501422.jpg',[[.88,.40],[.88,.80],[.32,.10]],[[.50,.25],[.49,.68],[.10,.87],[.31,.65]]],
+   ['demo_lobby_logo_1796029502622.jpg',[[.95,.09],[.89,.37],[.48,.35]],[[.85,.85],[.39,.79],[.23,.93],[.59,.24],[.675,.283]]],
+   ['demo_team_meeting_1796029503121.jpg',[[.75,.14],[.49,.45],[.95,.59]],[[.79,.69],[.76,.84],[.10,.87],[.29,.51],[.428,.20],[.94,.865]]]
+  ];
+  const results=[];
+  const {detectMaterialTrim}=await import('/src/engine/materialTrim.ts');
+
+  for(const [name,walls,objects] of specs){
+    const img=new Image();img.src='/src/assets/images/'+name;await img.decode();
+    const canvas=document.createElement('canvas');canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
     const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);
     const original=ctx.getImageData(0,0,canvas.width,canvas.height);
-    const out=processImageBuffer(original.data,canvas.width,canvas.height,{settings:DEFAULT_SETTINGS,personMask:mask});
-    let changed=0;for(let i=0;i<out.output.length;i+=4)if(out.output[i]!==original.data[i]||out.output[i+1]!==original.data[i+1]||out.output[i+2]!==original.data[i+2])changed++;
-    return {width:mask.width,height:mask.height,foreground,background,center,changed};
-  });
-  console.log('Model smoke result:',JSON.stringify(results));
-  assert.ok(results.foreground>100 && results.background>100,'Mask must contain both person and wall');
-  assert.ok(results.center>0.2,'Portrait center must be protected');
-  assert.ok(results.changed>100,'Wall correction must still work');
-} finally {await browser.close();}
+    const personMask=await buildPersonMask(canvas,canvas.width,canvas.height),wallMask=await buildWallMask(canvas,personMask);
+    const out=processImageBuffer(original.data,canvas.width,canvas.height,{settings:DEFAULT_SETTINGS,wallMask});
+    function roi([nx,ny]){
+      let diff=0,yellow=0,origB=0,count=0,wall=0,person=0,origL=0,outL=0;
+      for(let dy=-5;dy<=5;dy++)for(let dx=-5;dx<=5;dx++){
+        const x=Math.round(nx*(canvas.width-1))+dx,y=Math.round(ny*(canvas.height-1))+dy,i=(y*canvas.width+x)*4;
+        const a=srgbToLab(original.data[i],original.data[i+1],original.data[i+2]);
+        const b=srgbToLab(out.output[i],out.output[i+1],out.output[i+2]);
+        origB+=a.b;yellow+=Math.abs(b.b);origL+=a.L;outL+=b.L;
+        diff+=Math.max(...[0,1,2].map(c=>Math.abs(out.output[i+c]-original.data[i+c])));
+        wall+=wallMask.data[Math.round(y/(canvas.height-1)*(wallMask.height-1))*wallMask.width+Math.round(x/(canvas.width-1)*(wallMask.width-1))];
+        person+=personMask.data[Math.round(y/(canvas.height-1)*(personMask.height-1))*personMask.width+Math.round(x/(canvas.width-1)*(personMask.width-1))];count++;
+      }
+      return {nx,ny,diff:diff/count,origB:origB/count,yellow:yellow/count,wall:wall/count,person:person/count,origL:origL/count,outL:outL/count};
+    }
+    const preview=document.createElement('canvas');
+    preview.width=480;preview.height=Math.round(480*canvas.height/canvas.width);
+    const pc=preview.getContext('2d');pc.drawImage(canvas,0,0,preview.width,preview.height);
+    const before=preview.toDataURL('image/jpeg',0.65);
+    ctx.putImageData(new ImageData(out.output,canvas.width,canvas.height),0,0);
+    pc.drawImage(canvas,0,0,preview.width,preview.height);
+    const after=preview.toDataURL('image/jpeg',0.65);
+    const broad=walls.map(([x,y])=>{let bad=0,total=0;for(let dy=-18;dy<=18;dy++)for(let dx=-18;dx<=18;dx++){const i=(Math.round(y*(canvas.height-1))+dy)*canvas.width*4+(Math.round(x*(canvas.width-1))+dx)*4;const l=srgbToLab(out.output[i],out.output[i+1],out.output[i+2]);if(Math.abs(l.b)>7||Math.abs(l.a)>7||l.L<75)bad++;total++;}return {x,y,bad:bad/total};});
+    const rw=512,rh=Math.round(rw*canvas.height/canvas.width),L=new Float32Array(rw*rh),A=new Float32Array(rw*rh),B=new Float32Array(rw*rh),W=new Float32Array(rw*rh);
+    for(let y=0;y<rh;y++)for(let x=0;x<rw;x++){const i=(Math.round(y*(canvas.height-1)/(rh-1))*canvas.width+Math.round(x*(canvas.width-1)/(rw-1)))*4,j=y*rw+x,l=srgbToLab(original.data[i],original.data[i+1],original.data[i+2]);L[j]=l.L;A[j]=l.a;B[j]=l.b;W[j]=wallMask.data[Math.round(y/(rh-1)*(wallMask.height-1))*wallMask.width+Math.round(x/(rw-1)*(wallMask.width-1))];}
+    const tr=detectMaterialTrim(L,A,B,rw,rh,W);
+    const detail=objects.map(([x,y])=>{const i=Math.round(y*(rh-1))*rw+Math.round(x*(rw-1));return {x,y,L:L[i],A:A[i],B:B[i],trim:tr[i]};});
+    results.push({name,walls:walls.map(roi),objects:objects.map(roi),broad,detail,coverage:out.wallCoveragePercent,before,after});
+  }
+  return results;
+ });
+ for(const r of results){console.log('QA_BEFORE '+r.name+' '+r.before);console.log('QA_AFTER '+r.name+' '+r.after);delete r.before;delete r.after;}
+ console.log('SCENE_QA '+JSON.stringify(results));
+ for(const r of results){
+   for(const o of r.objects)assert.ok(o.diff<5, r.name+' protected object changed '+JSON.stringify(o));
+   for(const p of r.broad)assert.ok(p.bad<.03,r.name+' wall patch defect '+JSON.stringify(p));
+   for(const w of r.walls){assert.ok(w.yellow<7,r.name+' wall still yellow '+JSON.stringify(w));assert.ok(w.outL>75,r.name+' wall too dark '+JSON.stringify(w));}
+ }
+}finally{await browser.close();}

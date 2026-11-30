@@ -1,3 +1,4 @@
+import { detectMaterialTrim, paintHueThreshold } from './materialTrim';
 import type {
   CorrectionSettings,
   ExportFormat,
@@ -577,6 +578,7 @@ export interface PersonMask {
 
 export interface ProcessImageOptions {
   personMask?: PersonMask;
+  wallMask?: PersonMask;
   settings: CorrectionSettings;
   wallSampleOverride?: WallColorSample | null;
   referenceWall?: WallColorSample | null;
@@ -602,11 +604,17 @@ export function processImageBuffer(
   height: number,
   options: ProcessImageOptions
 ): ProcessImageResult {
-  const { settings, wallSampleOverride, referenceWall, generateMaskOverlay, personMask } = options;
+  const { settings, wallSampleOverride, referenceWall, generateMaskOverlay, personMask, wallMask } = options;
   if (personMask && (personMask.width < 1 || personMask.height < 1 || personMask.data.length !== personMask.width * personMask.height)) {
     throw new Error('Invalid person protection mask');
   }
 
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || source.length !== width * height * 4) {
+    throw new Error('Invalid source image dimensions');
+  }
+  if (wallMask && (!Number.isInteger(wallMask.width) || !Number.isInteger(wallMask.height) || wallMask.width < 1 || wallMask.height < 1 || wallMask.data.length !== wallMask.width * wallMask.height)) {
+    throw new Error('Invalid wall mask dimensions');
+  }
   const autoWall = estimateWallColor(source, width, height);
   let activeWall: WallColorSample = autoWall;
 
@@ -640,14 +648,39 @@ export function processImageBuffer(
   const satScale = 1 + (satShift / 100) * 0.7;
 
   // Step 1: Fast downsampled spatial prior for subject vs. wall separation
-  const { prior, pw, ph } = computeSpatialWallPrior(
-    source,
-    width,
-    height,
-    activeWall.lab,
-    protectionNorm
-  );
+  const spatialPrior = wallMask ? null : computeSpatialWallPrior(source, width, height, activeWall.lab, protectionNorm);
 
+  // A local illumination field separates broad shadows from dark, sharp-edged
+  // letters/signs painted or mounted on the wall. Work at a bounded resolution.
+  const lw = Math.max(1, Math.round(width * Math.min(1, 512 / Math.max(width, height))));
+  const lh = Math.max(1, Math.round(height * Math.min(1, 512 / Math.max(width, height))));
+  let illumination: Float32Array | undefined;
+  let trimMask: Float32Array | undefined;
+  let hueLimit=.55,paintA=0,paintB=0;
+  if (wallMask) {
+    const local = new Float32Array(lw * lh);
+    const warmth = new Float32Array(lw * lh);
+    const red = new Float32Array(lw * lh);
+    const wallPrior = new Float32Array(lw * lh);
+    for (let y = 0; y < lh; y++) for (let x = 0; x < lw; x++) {
+      const i = (Math.round(y * (height - 1) / Math.max(1, lh - 1)) * width +
+        Math.round(x * (width - 1) / Math.max(1, lw - 1))) * 4;
+      const lab = srgbToLab(source[i], source[i+1], source[i+2]);
+      local[y * lw + x] = lab.L;
+      warmth[y * lw + x] = lab.b;
+      red[y * lw + x] = lab.a;
+      wallPrior[y * lw + x] = sampleBilinear(wallMask.data, wallMask.width, wallMask.height, x/Math.max(1,lw-1), y/Math.max(1,lh-1));
+    }
+    const fine = boxBlurMask(local, lw, lh, Math.max(2, Math.round(Math.max(lw, lh) * 0.014)));
+    const broad = boxBlurMask(local, lw, lh, Math.max(4, Math.round(Math.max(lw, lh) * 0.037)));
+    illumination = new Float32Array(local.length);
+    for (let i = 0; i < local.length; i++) illumination[i] = Math.max(fine[i], broad[i]);
+    hueLimit=paintHueThreshold(local,red,warmth,wallPrior);
+    let count=0;for(let i=0;i<local.length;i++)if(wallPrior[i]>.9&&local[i]>45&&local[i]<96){paintA+=red[i];paintB+=warmth[i];count++;}
+    if(count){paintA/=count;paintB/=count;}
+    trimMask = detectMaterialTrim(local, red, warmth, lw, lh, wallPrior);
+
+  }
   const output = new Uint8ClampedArray(source.length);
   const maskOverlay = generateMaskOverlay ? new Uint8ClampedArray(source.length) : undefined;
 
@@ -669,7 +702,7 @@ export function processImageBuffer(
       const lab = srgbToLab(r, g, b);
 
       // Full-resolution pixel-accurate likelihood (guarantees razor-sharp hair, clothing & logo edges)
-      const pixelWall = evaluatePixelWallLikelihood(
+      const pixelWall = spatialPrior ? evaluatePixelWallLikelihood(
         r,
         g,
         b,
@@ -678,11 +711,11 @@ export function processImageBuffer(
         lab.b,
         activeWall.lab,
         protectionNorm
-      );
+      ) : 0;
 
       let m = 0;
-      if (pixelWall > 0.005) {
-        const spatial = sampleBilinear(prior, pw, ph, x * invW, ny);
+      if (spatialPrior && pixelWall > 0.005) {
+        const spatial = sampleBilinear(spatialPrior.prior, spatialPrior.pw, spatialPrior.ph, x * invW, ny);
         // Geometric-weighted fusion: both full-res pixel chroma AND smooth spatial prior must agree
         // when protection is high; stays crisp along logo and hair edges without halos.
         // Strong wall evidence is enough on its own. Spatial support only rescues
@@ -690,6 +723,27 @@ export function processImageBuffer(
         const core = smoothstep(0.35, 0.79, pixelWall);
         const supported = smoothstep(0.16, 0.54, pixelWall) * smoothstep(0.35, 0.74, spatial);
         m = Math.max(core, supported);
+      }
+
+      if (wallMask) {
+        const wall = sampleBilinear(wallMask.data, wallMask.width, wallMask.height, x * invW, ny);
+        // Wall semantics drive the correction, not pixel color. Preserve dark
+        // lettering and clearly non-paint colors even inside the coarse wall mask.
+        const chroma = Math.hypot(lab.a, lab.b);
+        const localL = illumination ? sampleBilinear(illumination, lw, lh, x * invW, ny) : lab.L;
+        const contrast = Math.max(0, localL - lab.L);
+        // Dark local detail is protected; broad, smooth shadows may be very dark.
+        // A shadow has smooth luminance, whereas dark ink usually has a
+        // sharp local drop. Protect low-chroma dark ink more aggressively.
+        const darkInk = smoothstep(12, 25, lab.L) * (1 - smoothstep(10, 24, contrast));
+        const redInk = 1 - smoothstep(hueLimit+.16, hueLimit+.40, lab.a / Math.max(lab.b, 1)) * smoothstep(Math.max(16,Math.abs(paintA)+10),Math.max(28,Math.abs(paintA)+22),chroma);
+        const coolInk = 1 - Math.max(1 - smoothstep(Math.min(-12,paintB-12), Math.min(-3,paintB-4), lab.b), 1 - smoothstep(Math.min(-13,paintA-13), Math.min(-4,paintA-4), lab.a)) * smoothstep(7, 17, chroma);
+        const trim = trimMask ? sampleBilinear(trimMask, lw, lh, x * invW, ny) : 0;
+        const objectGuard = darkInk * redInk * coolInk * (1 - smoothstep(.1,.65,trim));
+        const coreWall = smoothstep(0.18, 0.82, wall);
+        // Keep uncertain edges conservative and avoid bleaching furniture or floors.
+        m = coreWall * objectGuard;
+        if (wall > 0.88 && objectGuard > 0.98) m = 1;
       }
 
       // Semantic protection is a veto, independent of the color similarity or
@@ -718,7 +772,7 @@ export function processImageBuffer(
         // changes the target, rather than leaving low-confidence yellow patches.
         const lift = Math.max(0, 94 - activeWall.lab.L) * 0.85 + 4 + brightnessDelta * 0.35;
         const shadowFactor = lift > 0 ? 0.78 + 0.22 * smoothstep(50, 85, lab.L) : 1;
-        const targetL = clamp(lab.L + lift * shadowFactor, 0, 99.5);
+        const targetL = wallMask ? clamp(88 + (lab.L - 65) * 0.36 + brightnessDelta * 0.18, 73, 98) : clamp(lab.L + lift * shadowFactor, 0, 99.5);
         const newL = lab.L + (targetL - lab.L) * strength;
 
         const outRgb = labToSrgb(newL, newA, newB);

@@ -266,3 +266,46 @@ test('semantic person mask vetoes whitening even when skin and wall have identic
   const i=(10*w+10)*4;
   assert.ok(Math.abs(srgbToLab(out[i],out[i+1],out[i+2]).b)<5);
 });
+
+test('semantic wall mask prevents color-matched furniture and floor from being whitened', () => {
+  const w=100,h=80;
+  const src=new Uint8ClampedArray(w*h*4);
+  fillRect(src,w,0,0,w,h,230,194,122);
+  const data=new Float32Array(w*h);
+  for(let y=0;y<45;y++)for(let x=0;x<w;x++)data[y*w+x]=1;
+  const out=processImageBuffer(src,w,h,{settings:DEFAULT_SETTINGS,wallMask:{width:w,height:h,data}}).output;
+  assert.deepEqual(out.slice(60*w*4),src.slice(60*w*4));
+  const i=(15*w+50)*4;
+  assert.ok(Math.abs(srgbToLab(out[i],out[i+1],out[i+2]).b)<5);
+});
+
+test('studio wall keeps a continuous neutral gradient without speckles', () => {
+  const w=320,h=180,src=new Uint8ClampedArray(w*h*4),data=new Float32Array(w*h).fill(1);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const q=.64+.36*(1-Math.hypot((x-w/2)/w,(y-h/2)/h));
+    const i=(y*w+x)*4;src[i]=238*q;src[i+1]=207*q;src[i+2]=155*q;src[i+3]=255;
+  }
+  const out=processImageBuffer(src,w,h,{settings:DEFAULT_SETTINGS,wallMask:{width:w,height:h,data}}).output;
+  let worst=0;
+  for(let i=0;i<out.length;i+=4){const l=srgbToLab(out[i],out[i+1],out[i+2]);worst=Math.max(worst,Math.abs(l.b));assert.ok(l.L>80);}
+  assert.ok(worst<4,'Maximum residual yellow '+worst);
+});
+
+test('tinted neutral walls remain neutral even at the edges of a smooth gradient', () => {
+ const w=180,h=150,src=new Uint8ClampedArray(w*h*4),data=new Float32Array(w*h).fill(1);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4,q=.70+.30*(1-Math.hypot((x-w/2)/w,(y-h/2)/h));src[i]=226*q;src[i+1]=194*q;src[i+2]=187*q;src[i+3]=255;}
+ const out=processImageBuffer(src,w,h,{settings:DEFAULT_SETTINGS,wallMask:{width:w,height:h,data}}).output;
+ for(let i=0;i<out.length;i+=4){const l=srgbToLab(out[i],out[i+1],out[i+2]);assert.ok(Math.abs(l.a)<4&&Math.abs(l.b)<4,'Tinted wall must not have speckles');}
+});
+
+test('semantic mask keeps the person intact and whitens the first adjacent wall pixel', () => {
+ const w=200,h=120,src=new Uint8ClampedArray(w*h*4),data=new Float32Array(w*h).fill(1);
+ fillRect(src,w,0,0,w,h,222,190,145);
+ fillRect(src,w,70,20,130,120,183,131,102);
+ for(let y=20;y<h;y++)for(let x=70;x<130;x++)data[y*w+x]=0;
+ const out=processImageBuffer(src,w,h,{settings:DEFAULT_SETTINGS,wallMask:{width:w,height:h,data}}).output;
+ for(let y=20;y<h;y++){
+  for(let x=70;x<130;x++){const i=(y*w+x)*4;assert.deepEqual(out.slice(i,i+4),src.slice(i,i+4));}
+  for(const x of [68,69,130,131]){const i=(y*w+x)*4;const l=srgbToLab(out[i],out[i+1],out[i+2]);assert.ok(Math.abs(l.b)<4&&l.L>85,'Wall halo at '+x+','+y);}
+ }
+});
