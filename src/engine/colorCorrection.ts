@@ -654,17 +654,52 @@ export function processImageBuffer(
   const lw = Math.max(1, Math.round(width * Math.min(1, 512 / Math.max(width, height))));
   const lh = Math.max(1, Math.round(height * Math.min(1, 512 / Math.max(width, height))));
   let illumination: Float32Array | undefined;
+  let trimMask: Float32Array | undefined;
   if (wallMask) {
     const local = new Float32Array(lw * lh);
+    const warmth = new Float32Array(lw * lh);
     for (let y = 0; y < lh; y++) for (let x = 0; x < lw; x++) {
       const i = (Math.round(y * (height - 1) / Math.max(1, lh - 1)) * width +
         Math.round(x * (width - 1) / Math.max(1, lw - 1))) * 4;
-      local[y * lw + x] = srgbToLab(source[i], source[i+1], source[i+2]).L;
+      const lab = srgbToLab(source[i], source[i+1], source[i+2]);
+      local[y * lw + x] = lab.L;
+      warmth[y * lw + x] = lab.b;
     }
     const fine = boxBlurMask(local, lw, lh, Math.max(2, Math.round(Math.max(lw, lh) * 0.014)));
     const broad = boxBlurMask(local, lw, lh, Math.max(4, Math.round(Math.max(lw, lh) * 0.037)));
     illumination = new Float32Array(local.length);
     for (let i = 0; i < local.length; i++) illumination[i] = Math.max(fine[i], broad[i]);
+    // Narrow warm, dark strips bounded by lighter surfaces often represent
+    // wooden frames, skirting or trim rather than painted wall. Require
+    // continuity along the perpendicular axis to avoid rejecting broad shadows.
+    const vertical = new Float32Array(local.length);
+    const horizontal = new Float32Array(local.length);
+    const maxSpan = Math.max(5, Math.round(Math.max(lw, lh) * 0.075));
+    for (let y = 0; y < lh; y++) for (let x = 0; x < lw; x++) {
+      const i = y * lw + x, L = local[i];
+      if (L > 68 || warmth[i] < 15) continue;
+      let left = 0, right = 0, top = 0, bottom = 0;
+      for (let d = 3; d <= maxSpan; d += 3) {
+        if(x-d>=0)left=Math.max(left,local[i-d]-L);
+        if(x+d<lw)right=Math.max(right,local[i+d]-L);
+        if(y-d>=0)top=Math.max(top,local[i-d*lw]-L);
+        if(y+d<lh)bottom=Math.max(bottom,local[i+d*lw]-L);
+      }
+      vertical[i] = smoothstep(6, 14, Math.min(left,right)) * smoothstep(12,25,Math.max(left,right));
+      horizontal[i] = smoothstep(6, 14, Math.min(top,bottom)) * smoothstep(12,25,Math.max(top,bottom));
+    }
+    const run = Math.max(6, Math.round(Math.max(lw,lh)*0.035));
+    trimMask = new Float32Array(local.length);
+    for(let y=0;y<lh;y++)for(let x=0;x<lw;x++){
+      const i=y*lw+x;
+      let v=0,h=0,vc=0,hc=0;
+      for(let d=-run;d<=run;d++){
+        if(y+d>=0&&y+d<lh){v+=vertical[i+d*lw];vc++;}
+        if(x+d>=0&&x+d<lw){h+=horizontal[i+d];hc++;}
+      }
+      const continuation=Math.max(vertical[i]*smoothstep(.25,.65,v/vc),horizontal[i]*smoothstep(.25,.65,h/hc));
+      trimMask[i]=continuation;
+    }
   }
   const output = new Uint8ClampedArray(source.length);
   const maskOverlay = generateMaskOverlay ? new Uint8ClampedArray(source.length) : undefined;
@@ -723,7 +758,8 @@ export function processImageBuffer(
         const darkInk = smoothstep(12, 25, lab.L) * (1 - smoothstep(10, 24, contrast));
         const redInk = 1 - smoothstep(0.50, 0.90, lab.a / Math.max(lab.b, 1)) * smoothstep(12, 25, chroma);
         const coolInk = 1 - Math.max(1 - smoothstep(-12, -3, lab.b), 1 - smoothstep(-13, -4, lab.a)) * smoothstep(7, 17, chroma);
-        const objectGuard = darkInk * redInk * coolInk;
+        const trim = trimMask ? sampleBilinear(trimMask, lw, lh, x * invW, ny) : 0;
+        const objectGuard = darkInk * redInk * coolInk * (1 - smoothstep(0.15, 0.60, trim));
         const coreWall = smoothstep(0.18, 0.82, wall);
         // Keep uncertain edges conservative and avoid bleaching furniture or floors.
         m = coreWall * objectGuard;
