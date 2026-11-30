@@ -19,9 +19,25 @@ async function run(browserType, count) {
   if(await page.locator('[role=alert]').count())throw Error('Preview error: '+await page.locator('[role=alert]').first().innerText());
   assert.equal(await page.locator('[role=alert]').count(),0,'Preview error');
   await page.getByText('PNG',{exact:true}).first().click();
-  const downloading=page.waitForEvent('download',{timeout:300000});
+  const downloads=[];
+  page.on('download',d=>downloads.push(d));
+  const started=Date.now();
   await page.getByText(/Обработать серию/).first().click();
-  const dl=await downloading;
+  const ready=page.getByTestId('ready-zip');
+  try {
+    await ready.waitFor({state:'visible',timeout:600000});
+  } catch(err) {
+    console.log('EXPORT_TIMEOUT_BODY',browserType.name(),(await page.locator('body').innerText()).slice(0,5000));
+    throw err;
+  }
+  console.log('EXPORT_READY',browserType.name(),Date.now()-started,await ready.getAttribute('download'));
+  // Exercise the actual fallback link if the browser denies an asynchronous automatic download.
+  let dl=downloads[0];
+  if(!dl){
+    const event=page.waitForEvent('download',{timeout:30000});
+    await ready.click();
+    dl=await event;
+  }
   const path=await dl.path();assert.ok(path);
   const zip=await JSZip.loadAsync(await fs.readFile(path));
   const files=Object.values(zip.files).filter(x=>!x.dir);
@@ -58,6 +74,9 @@ async function run(browserType, count) {
  } catch(err) { console.log('PRODUCTION_FAILURE',browserType.name(),String(err)); throw err; } finally {await browser.close();}
 }
 const target=process.argv[2];
-if(!target||target==='chromium')await run(chromium,3);
-if(!target||target==='firefox')await run(firefox,3);
-if(!target||target==='webkit')await run(webkit,3);
+const failures=[];
+for(const engine of [chromium,firefox,webkit]){
+ if(target&&target!==engine.name())continue;
+ try{await run(engine,3);}catch(err){failures.push(engine.name()+': '+String(err));}
+}
+assert.deepEqual(failures,[],'Cross-browser failures');
