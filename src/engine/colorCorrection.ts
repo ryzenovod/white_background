@@ -699,7 +699,8 @@ export function processImageBuffer(
         // variations (natural shadows and texture). The brightness slider still
         // changes the target, rather than leaving low-confidence yellow patches.
         const lift = Math.max(0, 94 - activeWall.lab.L) * 0.85 + 4 + brightnessDelta * 0.35;
-        const targetL = clamp(lab.L + lift, 0, 99.5);
+        const shadowFactor = lift > 0 ? 0.78 + 0.22 * smoothstep(50, 85, lab.L) : 1;
+        const targetL = clamp(lab.L + lift * shadowFactor, 0, 99.5);
         const newL = lab.L + (targetL - lab.L) * strength;
 
         const outRgb = labToSrgb(newL, newA, newB);
