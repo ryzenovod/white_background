@@ -251,3 +251,18 @@ test('zero intensity leaves image exactly unchanged', () => {
   const res=processImageBuffer(src,40,40,{settings:{...DEFAULT_SETTINGS,intensity:0}});
   assert.deepEqual(res.output,src);
 });
+
+test('semantic person mask vetoes whitening even when skin and wall have identical color', () => {
+  const w = 96, h = 80;
+  const src = new Uint8ClampedArray(w*h*4);
+  fillRect(src,w,0,0,w,h,235,207,168);
+  const mask = new Float32Array(w*h);
+  for(let y=20;y<70;y++) for(let x=32;x<64;x++) mask[y*w+x]=1;
+  const out=processImageBuffer(src,w,h,{settings:DEFAULT_SETTINGS,personMask:{width:w,height:h,data:mask}}).output;
+  for(let y=20;y<70;y++) for(let x=32;x<64;x++){
+    const i=(y*w+x)*4;
+    assert.deepEqual(out.slice(i,i+4),src.slice(i,i+4));
+  }
+  const i=(10*w+10)*4;
+  assert.ok(Math.abs(srgbToLab(out[i],out[i+1],out[i+2]).b)<5);
+});

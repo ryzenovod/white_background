@@ -568,7 +568,15 @@ function sampleBilinear(
   return top + (bottom - top) * fy;
 }
 
+export interface PersonMask {
+  width: number;
+  height: number;
+  // Conservative foreground alpha; 1 = pixel must remain exactly as captured.
+  data: Float32Array;
+}
+
 export interface ProcessImageOptions {
+  personMask?: PersonMask;
   settings: CorrectionSettings;
   wallSampleOverride?: WallColorSample | null;
   referenceWall?: WallColorSample | null;
@@ -594,7 +602,10 @@ export function processImageBuffer(
   height: number,
   options: ProcessImageOptions
 ): ProcessImageResult {
-  const { settings, wallSampleOverride, referenceWall, generateMaskOverlay } = options;
+  const { settings, wallSampleOverride, referenceWall, generateMaskOverlay, personMask } = options;
+  if (personMask && (personMask.width < 1 || personMask.height < 1 || personMask.data.length !== personMask.width * personMask.height)) {
+    throw new Error('Invalid person protection mask');
+  }
 
   const autoWall = estimateWallColor(source, width, height);
   let activeWall: WallColorSample = autoWall;
@@ -679,6 +690,13 @@ export function processImageBuffer(
         const core = smoothstep(0.35, 0.79, pixelWall);
         const supported = smoothstep(0.16, 0.54, pixelWall) * smoothstep(0.35, 0.74, spatial);
         m = Math.max(core, supported);
+      }
+
+      // Semantic protection is a veto, independent of the color similarity or
+      // protection slider. At the person boundary favor preserving original pixels.
+      if (personMask) {
+        const foreground = sampleBilinear(personMask.data, personMask.width, personMask.height, x * invW, ny);
+        m *= 1 - smoothstep(0.02, 0.20, foreground);
       }
 
       wallWeightSum += m;
