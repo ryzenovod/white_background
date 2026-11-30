@@ -14,35 +14,63 @@ async function getSession() {
   return sessionPromise;
 }
 
-/** ADE20K semantic segmentation: label 0 = wall. Every other class is excluded. */
+/** Global context plus overlapping high-resolution crops disambiguate narrow trim,
+ * furniture and other small objects before any color correction. */
 export async function buildWallMask(image: CanvasImageSource, personMask?: PersonMask): Promise<PersonMask> {
   const {ort,session}=await getSession();
-  const size=512, plane=size*size;
-  const canvas=document.createElement('canvas');
-  canvas.width=size;canvas.height=size;
+  const size=512,plane=size*size;
+  const iw=(image as HTMLCanvasElement).width,ih=(image as HTMLCanvasElement).height;
+  if(!iw||!ih)throw new Error('Invalid source dimensions');
+  const canvas=document.createElement('canvas');canvas.width=size;canvas.height=size;
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
   if(!ctx)throw new Error('Canvas 2D недоступен');
-  ctx.drawImage(image,0,0,size,size);
-  const pixels=ctx.getImageData(0,0,size,size).data;
-  canvas.width=0;canvas.height=0;
-  const input=new Float32Array(3*plane);
-  const mean=[0.485,0.456,0.406],std=[0.229,0.224,0.225];
-  for(let c=0;c<3;c++)for(let i=0;i<plane;i++)input[c*plane+i]=(pixels[4*i+c]/255-mean[c])/std[c];
-  const result=await session.run({[session.inputNames[0]]:new ort.Tensor('float32',input,[1,3,size,size])});
-  const logits=result[session.outputNames[0]];
-  const [batch,classes,h,w]=logits.dims;
-  if(batch!==1||classes!==150||!w||!h)throw new Error('Некорректная модель сегментации стены');
-  const values=logits.data as Float32Array, count=w*h;
-  const mask=new Float32Array(count);
-  for(let i=0;i<count;i++){
-    let other=-Infinity;
-    for(let c=1;c<classes;c++)other=Math.max(other,values[c*count+i]);
-    const gap=values[i]-other;
-    // A competing object class wins rather than allowing a color-only fallback.
-    const t=Math.max(0,Math.min(1,(gap+0.15)/1.25));
-    mask[i]=t*t*(3-2*t);
+  const mean=[.485,.456,.406],std=[.229,.224,.225];
+  async function infer(x:number,y:number,w:number,h:number):Promise<PersonMask>{
+    ctx!.drawImage(image,x*iw,y*ih,w*iw,h*ih,0,0,size,size);
+    const pixels=ctx!.getImageData(0,0,size,size).data;
+    const input=new Float32Array(3*plane);
+    for(let c=0;c<3;c++)for(let i=0;i<plane;i++)input[c*plane+i]=(pixels[4*i+c]/255-mean[c])/std[c];
+    const tensor=new ort.Tensor('float32',input,[1,3,size,size]);
+    const result=await session.run({[session.inputNames[0]]:tensor});
+    const logits=result[session.outputNames[0]];
+    const [batch,classes,hh,ww]=logits.dims;
+    if(batch!==1||classes!==150||!ww||!hh)throw new Error('Invalid scene model output');
+    const values=logits.data as Float32Array,count=ww*hh;
+    const data=new Float32Array(count);
+    for(let i=0;i<count;i++){
+      let other=-Infinity;
+      for(let c=1;c<classes;c++)other=Math.max(other,values[c*count+i]);
+      const gap=values[i]-other;
+      const t=Math.max(0,Math.min(1,(gap+.15)/1.25));
+      data[i]=t*t*(3-2*t);
+    }
+    logits.dispose();tensor.dispose();
+    return {width:ww,height:hh,data};
   }
-  return refineMask(image, {width:w,height:h,data:mask}, personMask);
+  try{
+    const global=await infer(0,0,1,1);
+    const w=384,h=Math.max(1,Math.round(w*ih/iw)),n=w*h;
+    const sum=new Float32Array(n),weights=new Float32Array(n);
+    const span=.64;
+    for(const cy of [0,1-span])for(const cx of [0,1-span]){
+      const tile=await infer(cx,cy,span,span);
+      for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+        const nx=x/Math.max(1,w-1),ny=y/Math.max(1,h-1),u=(nx-cx)/span,v=(ny-cy)/span;
+        if(u<0||v<0||u>1||v>1)continue;
+        const edge=Math.min(cx===0?1:u,cx===1-span?1:1-u,cy===0?1:v,cy===1-span?1:1-v);
+        const weight=Math.min(1,edge/.18);
+        const i=y*w+x;sum[i]+=weight*sample(tile,u,v);weights[i]+=weight;
+      }
+    }
+    const data=new Float32Array(n);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const i=y*w+x,g=sample(global,x/Math.max(1,w-1),y/Math.max(1,h-1)),local=weights[i]>0?sum[i]/weights[i]:g;
+      // Global context prevents local crops from inventing wall on floor/furniture.
+      // A confident local object vetoes global wall where finer detail is visible.
+      data[i]=g>.18?Math.min(1,g*.35+local*.65):g;
+    }
+    return refineMask(image,{width:w,height:h,data},personMask);
+  }finally{canvas.width=0;canvas.height=0;}
 }
 
 // Edge-aware geodesic refinement. Erode both semantic classes to obtain reliable

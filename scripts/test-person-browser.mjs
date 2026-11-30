@@ -51,6 +51,6 @@ try{
  console.log('SCENE_QA '+JSON.stringify(results));
  for(const r of results){
    for(const o of r.objects)assert.ok(o.diff<5, r.name+' protected object changed '+JSON.stringify(o));
-   for(const w of r.walls)assert.ok(w.yellow<7 || w.yellow<w.origB*.25,r.name+' wall still yellow '+JSON.stringify(w));
+   for(const w of r.walls){assert.ok(w.yellow<7,r.name+' wall still yellow '+JSON.stringify(w));assert.ok(w.outL>75,r.name+' wall too dark '+JSON.stringify(w));}
  }
 }finally{await browser.close();}

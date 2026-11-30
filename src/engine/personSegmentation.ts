@@ -62,7 +62,7 @@ export async function buildPersonMask(image: CanvasImageSource, width: number, h
         const t = Math.max(0, Math.min(1, (1 - bg[i] - 0.10) / 0.30));
         fg[i] = t * t * (3 - 2 * t);
       }
-      mask = { width: w, height: h, data: expandForeground(fg, w, h, Math.max(1, Math.round(Math.max(w, h) * 0.006))) };
+      mask = { width: w, height: h, data: fg };
     });
     if (!mask) throw new Error('Модель не вернула маску человека');
     return mask;
