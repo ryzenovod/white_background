@@ -1,58 +1,23 @@
 import type { PersonMask } from './colorCorrection';
 import { graphRegions } from './materialTrim';
 import { srgbToLab } from './colorCorrection';
+import { inferMask } from './inferenceClient';
 
-let sessionPromise: Promise<{ort: typeof import('onnxruntime-web/wasm'); session: import('onnxruntime-web').InferenceSession}> | undefined;
-async function getSession() {
-  if (!sessionPromise) {
-    sessionPromise = (async () => {
-      const ort = await import('onnxruntime-web/wasm');
-      ort.env.wasm.numThreads = 1;
-      ort.env.wasm.proxy = true;
-      ort.env.wasm.wasmPaths = new URL('./vision/ort/', document.baseURI).href;
-      const session = await ort.InferenceSession.create(new URL('./vision/walls.onnx', document.baseURI).href, {executionProviders:['wasm'],graphOptimizationLevel:'all'});
-      return {ort,session};
-    })().catch(err=>{sessionPromise=undefined;throw err;});
-  }
-  return sessionPromise;
-}
-
-/** UperNet scene segmentation, followed by image-guided boundary refinement. */
-export async function buildWallMask(image: CanvasImageSource, personMask?: PersonMask): Promise<PersonMask> {
-  const {ort,session}=await getSession();
-  const size=512,plane=size*size;
-  const iw=(image as HTMLCanvasElement).width,ih=(image as HTMLCanvasElement).height;
-  if(!iw||!ih)throw new Error('Invalid source dimensions');
-  const canvas=document.createElement('canvas');canvas.width=size;canvas.height=size;
+export async function buildWallMask(image:CanvasImageSource,personMask?:PersonMask):Promise<PersonMask>{
+ const size=512,plane=size*size;
+ const iw=(image as HTMLCanvasElement).width,ih=(image as HTMLCanvasElement).height;
+ if(!iw||!ih)throw Error('Invalid source dimensions');
+ const canvas=document.createElement('canvas');canvas.width=size;canvas.height=size;
+ try{
   const ctx=canvas.getContext('2d',{willReadFrequently:true});
-  if(!ctx)throw new Error('Canvas 2D недоступен');
+  if(!ctx)throw Error('Canvas 2D недоступен');
+  ctx.drawImage(image,0,0,size,size);
+  const pixels=ctx.getImageData(0,0,size,size).data,input=new Float32Array(3*plane);
   const mean=[.485,.456,.406],std=[.229,.224,.225];
-  async function infer(x:number,y:number,w:number,h:number):Promise<PersonMask>{
-    ctx!.drawImage(image,x*iw,y*ih,w*iw,h*ih,0,0,size,size);
-    const pixels=ctx!.getImageData(0,0,size,size).data;
-    const input=new Float32Array(3*plane);
-    for(let c=0;c<3;c++)for(let i=0;i<plane;i++)input[c*plane+i]=(pixels[4*i+c]/255-mean[c])/std[c];
-    const tensor=new ort.Tensor('float32',input,[1,3,size,size]);
-    const result=await session.run({[session.inputNames[0]]:tensor});
-    const logits=result[session.outputNames[0]];
-    const [batch,classes,hh,ww]=logits.dims;
-    if(batch!==1||classes!==150||!ww||!hh)throw new Error('Invalid scene model output');
-    const values=logits.data as Float32Array,count=ww*hh;
-    const data=new Float32Array(count);
-    for(let i=0;i<count;i++){
-      let other=-Infinity;
-      for(let c=1;c<classes;c++)other=Math.max(other,values[c*count+i]);
-      const gap=values[i]-other;
-      const t=Math.max(0,Math.min(1,(gap+.15)/1.25));
-      data[i]=t*t*(3-2*t);
-    }
-    logits.dispose();tensor.dispose();
-    return {width:ww,height:hh,data};
-  }
-  try{
-    const global=await infer(0,0,1,1);
-    return refineMask(image,global,personMask);
-  }finally{canvas.width=0;canvas.height=0;}
+  for(let c=0;c<3;c++)for(let i=0;i<plane;i++)input[c*plane+i]=(pixels[4*i+c]/255-mean[c])/std[c];
+  const global=await inferMask('walls',input,[1,3,size,size]);
+  return refineMask(image,global,personMask);
+ }finally{canvas.width=0;canvas.height=0;}
 }
 
 // Edge-aware geodesic refinement. Erode both semantic classes to obtain reliable

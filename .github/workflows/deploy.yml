@@ -48,6 +48,7 @@ jobs:
           bun add --exact onnxruntime-web@1.31.1
           mkdir -p public/vision/ort
           cp node_modules/onnxruntime-web/dist/ort-wasm* public/vision/ort/
+          cp node_modules/onnxruntime-web/dist/ort.wasm.min.mjs public/vision/ort/
           curl --fail --location --retry 3 -o public/vision/walls.onnx https://huggingface.co/JElvis/upernet-convnext-tiny-ade-onnx/resolve/a8e2807/model.onnx
           curl --fail --location --retry 3 -o public/vision/UPERNET-LICENSE.txt https://huggingface.co/JElvis/upernet-convnext-tiny-ade-onnx/resolve/a8e2807/LICENSE
       - name: Test color correction
