@@ -669,36 +669,49 @@ export function processImageBuffer(
     const broad = boxBlurMask(local, lw, lh, Math.max(4, Math.round(Math.max(lw, lh) * 0.037)));
     illumination = new Float32Array(local.length);
     for (let i = 0; i < local.length; i++) illumination[i] = Math.max(fine[i], broad[i]);
-    // Narrow warm, dark strips bounded by lighter surfaces often represent
-    // wooden frames, skirting or trim rather than painted wall. Require
-    // continuity along the perpendicular axis to avoid rejecting broad shadows.
-    const vertical = new Float32Array(local.length);
-    const horizontal = new Float32Array(local.length);
-    const maxSpan = Math.max(5, Math.round(Math.max(lw, lh) * 0.075));
-    for (let y = 0; y < lh; y++) for (let x = 0; x < lw; x++) {
-      const i = y * lw + x, L = local[i];
-      if (L > 68 || warmth[i] < 15) continue;
-      let left = 0, right = 0, top = 0, bottom = 0;
-      for (let d = 3; d <= maxSpan; d += 3) {
+    // Long straight wooden strips are often mislabeled as wall. Find
+    // narrow bands of dark warm material and require line-length support.
+    // Short isolated candidates (e.g. spotlight shadows) cannot veto paint.
+    trimMask = new Float32Array(local.length);
+    const maxSpan = Math.max(6, Math.round(Math.max(lw, lh)*0.065));
+    const candidatesV=new Float32Array(local.length),candidatesH=new Float32Array(local.length);
+    for(let y=0;y<lh;y++)for(let x=0;x<lw;x++){
+      const i=y*lw+x,L=local[i],B=warmth[i];
+      if(L>65||B<18)continue;
+      let left=0,right=0,top=0,bottom=0;
+      for(let d=2;d<=maxSpan;d+=2){
         if(x-d>=0)left=Math.max(left,local[i-d]-L);
         if(x+d<lw)right=Math.max(right,local[i+d]-L);
         if(y-d>=0)top=Math.max(top,local[i-d*lw]-L);
         if(y+d<lh)bottom=Math.max(bottom,local[i+d*lw]-L);
       }
-      vertical[i] = smoothstep(6, 14, Math.min(left,right)) * smoothstep(12,25,Math.max(left,right));
-      horizontal[i] = smoothstep(6, 14, Math.min(top,bottom)) * smoothstep(12,25,Math.max(top,bottom));
+      candidatesV[i]=smoothstep(2,9,Math.min(left,right))*smoothstep(15,28,Math.max(left,right))*smoothstep(18,30,B);
+      candidatesH[i]=smoothstep(2,9,Math.min(top,bottom))*smoothstep(15,28,Math.max(top,bottom))*smoothstep(18,30,B);
     }
-    const run = Math.max(6, Math.round(Math.max(lw,lh)*0.035));
-    trimMask = new Float32Array(local.length);
-    for(let y=0;y<lh;y++)for(let x=0;x<lw;x++){
-      const i=y*lw+x;
-      let v=0,h=0,vc=0,hc=0;
-      for(let d=-run;d<=run;d++){
-        if(y+d>=0&&y+d<lh){v+=vertical[i+d*lw];vc++;}
-        if(x+d>=0&&x+d<lw){h+=horizontal[i+d];hc++;}
+    for(const vertical of [true,false]){
+      const cand=vertical?candidatesV:candidatesH;
+      const along=vertical?lh:lw,across=vertical?lw:lh;
+      const pad=Math.ceil(along*.22)+2,bins=across+2*pad;
+      for(const slope of [-.20,-.16,-.12,-.08,-.04,0,.04,.08,.12,.16,.20]){
+        const count=new Float32Array(bins),first=new Int32Array(bins),last=new Int32Array(bins);
+        first.fill(along);last.fill(-1);
+        for(let y=0;y<lh;y++)for(let x=0;x<lw;x++){
+          const i=y*lw+x,v=cand[i];if(v<.45)continue;
+          const a=vertical?y:x,c=vertical?x:y,r=Math.round(c-slope*a)+pad;
+          count[r]+=v;first[r]=Math.min(first[r],a);last[r]=Math.max(last[r],a);
+        }
+        const score=new Float32Array(bins);
+        for(let r=0;r<bins;r++){
+          const span=last[r]-first[r]+1;
+          // Require a substantial continuous straight feature, not local blobs.
+          if(span>=along*.20 && count[r]>=along*.16 && count[r]/span>.48)score[r]=1;
+        }
+        for(let y=0;y<lh;y++)for(let x=0;x<lw;x++){
+          const i=y*lw+x;if(local[i]>66||warmth[i]<20)continue;
+          const a=vertical?y:x,c=vertical?x:y,r=Math.round(c-slope*a)+pad;
+          if(score[r]&&a>=first[r]-4&&a<=last[r]+4)trimMask[i]=1;
+        }
       }
-      const continuation=Math.max(vertical[i]*smoothstep(.25,.65,v/vc),horizontal[i]*smoothstep(.25,.65,h/hc));
-      trimMask[i]=continuation;
     }
   }
   const output = new Uint8ClampedArray(source.length);
