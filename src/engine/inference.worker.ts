@@ -79,7 +79,7 @@ async function run(q:Request){
    const values=logits.data as Float32Array;
    if(q.kind==='person'){
     if(dims.length!==4||dims[0]!==1||dims[1]!==256||dims[2]!==256||dims[3]!==6)throw Error('Invalid person model dimensions: '+dims);
-    const data=new Float32Array(256*256);
+    const data=new Float32Array(256*256),faceData=new Float32Array(256*256);
     for(let i=0;i<data.length;i++){
      const j=i*6;let max=-Infinity;
      for(let c=0;c<6;c++)max=Math.max(max,values[j+c]);
@@ -87,8 +87,9 @@ async function run(q:Request){
      let total=0;for(let c=0;c<6;c++)total+=Math.exp(values[j+c]-max);
      const bg=Math.exp(values[j]-max)/total,t=Math.max(0,Math.min(1,(1-bg-.10)/.30));
      data[i]=t*t*(3-2*t);
+     faceData[i]=Math.exp(values[j+3]-max)/total;
     }
-    return {width:256,height:256,data};
+    return {width:256,height:256,data,faceData};
    }
    const [batch,classes,h,w]=dims;
    if(batch!==1||classes!==150||!w||!h)throw Error('Invalid wall model dimensions: '+dims);
@@ -110,7 +111,7 @@ scope.onmessage=ev=>{
  queue=queue.then(async()=>{
   try{
    const value=await run(q);
-   scope.postMessage({id:q.id,value},[value.data.buffer]);
+   scope.postMessage({id:q.id,value},value.faceData?[value.data.buffer,value.faceData.buffer]:[value.data.buffer]);
   }catch(e){scope.postMessage({id:q.id,error:e instanceof Error?e.message:String(e)});}
  });
 };

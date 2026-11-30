@@ -574,6 +574,8 @@ export interface PersonMask {
   height: number;
   // Conservative foreground alpha; 1 = pixel must remain exactly as captured.
   data: Float32Array;
+  /** Face-skin probability, when supplied by the multiclass portrait model. */
+  faceData?: Float32Array;
 }
 
 export interface ProcessImageOptions {

@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import JSZip from 'jszip';
 const names=['demo_office_portrait_1796029501422.jpg','demo_lobby_logo_1796029502622.jpg','demo_team_meeting_1796029503121.jpg'];
 const wallPoints=[[[.88,.4],[.88,.8],[.32,.1]],[[.95,.09],[.89,.37],[.48,.35]],[[.75,.14],[.49,.45],[.95,.59]]];
+const facePoints=[[[239/479,101/357],[244/479,99/357],[251/479,98/357]],[],[[311/479,161/357],[312/479,160/357],[313/479,161/357],[310/479,162/357],[319/479,153/357],[323/479,171/357],[310/479,148/357]]];
 const objectPoints=[[[.5,.25],[.49,.68],[.10,.87],[.31,.65]],[[.85,.85],[.39,.79],[.23,.93],[.59,.24],[.675,.283]],[[.79,.69],[.76,.84],[.10,.87],[.29,.51],[.428,.2],[.94,.865]]];
 async function run(browserType, count) {
  const browser=await browserType.launch({headless:true});
@@ -47,7 +48,7 @@ async function run(browserType, count) {
     const file=files.find(x=>x.name===names[i].replace(/\.jpg$/,'.png'));
     assert.ok(file,'Missing PNG: '+names[i]);
     const data=(await file.async('nodebuffer')).toString('base64');
-    const result=await page.evaluate(async({name,data,walls,objects})=>{
+    const result=await page.evaluate(async({name,data,walls,objects,faces})=>{
       const original=new Image();original.src='./src/assets/images/'+name;await original.decode();
       const corrected=new Image();corrected.src='data:image/png;base64,'+data;await corrected.decode();
       const w=original.naturalWidth,h=original.naturalHeight;
@@ -55,19 +56,20 @@ async function run(browserType, count) {
       const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
       const ctx=canvas.getContext('2d');ctx.drawImage(original,0,0);const a=ctx.getImageData(0,0,w,h).data;
       ctx.drawImage(corrected,0,0);const b=ctx.getImageData(0,0,w,h).data;
-      function measure([nx,ny],wall){
+      function measure([nx,ny],wall,radius=5){
         let max=0,sum=0,n=0;
-        for(let dy=-5;dy<=5;dy++)for(let dx=-5;dx<=5;dx++){
+        for(let dy=-radius;dy<=radius;dy++)for(let dx=-radius;dx<=radius;dx++){
          const p=((Math.round(ny*(h-1))+dy)*w+Math.round(nx*(w-1))+dx)*4;
          const diff=wall?Math.max(b[p],b[p+1],b[p+2])-Math.min(b[p],b[p+1],b[p+2]):Math.max(...[0,1,2].map(c=>Math.abs(a[p+c]-b[p+c])));
          max=Math.max(max,diff);sum+=diff;n++;
         }
         return {nx,ny,max,mean:sum/n};
       }
-      return {w,h,walls:walls.map(x=>measure(x,true)),objects:objects.map(x=>measure(x,false))};
-    },{name:names[i],data,walls:wallPoints[i],objects:objectPoints[i]});
+      return {w,h,walls:walls.map(x=>measure(x,true)),objects:objects.map(x=>measure(x,false)),faces:faces.map(x=>measure(x,false,1))};
+    },{name:names[i],data,walls:wallPoints[i],objects:objectPoints[i],faces:facePoints[i]});
     console.log('PRODUCTION_EXPORT',browserType.name(),names[i],JSON.stringify(result));
     for(const p of result.walls)assert.ok(p.mean<12,'Export wall not neutral: '+JSON.stringify(p));
+    for(const p of result.faces)assert.ok(p.max<=1,'Export modified facial detail: '+JSON.stringify(p));
     for(const p of result.objects)assert.ok(p.mean<5,'Export modified protected pixels: '+JSON.stringify(p));
   }
   assert.deepEqual(errors,[],'Browser JS errors');

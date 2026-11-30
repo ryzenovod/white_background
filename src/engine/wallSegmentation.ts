@@ -45,11 +45,12 @@ function refineMask(image:CanvasImageSource, wall:PersonMask, person?:PersonMask
   const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)throw Error('Canvas unavailable');
   ctx.drawImage(image,0,0,w,h);const rgb=ctx.getImageData(0,0,w,h).data;
   canvas.width=0;canvas.height=0;
-  const n=w*h,raw=new Float32Array(n),inverse=new Float32Array(n),wallOnly=new Float32Array(n),people=new Float32Array(n);
+  const n=w*h,raw=new Float32Array(n),inverse=new Float32Array(n),wallOnly=new Float32Array(n),people=new Float32Array(n),face=new Float32Array(n);
+  const faceMask=person?.faceData?{width:person.width,height:person.height,data:person.faceData}:undefined;
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const nx=x/Math.max(1,w-1),ny=y/Math.max(1,h-1),i=y*w+x;
     const p=person?sample(person,nx,ny):0;
-    wallOnly[i]=sample(wall,nx,ny);people[i]=p;
+    wallOnly[i]=sample(wall,nx,ny);people[i]=p;face[i]=faceMask?sample(faceMask,nx,ny):0;
     raw[i]=wallOnly[i]*(1-p);
     inverse[i]=1-raw[i];
   }
@@ -114,6 +115,40 @@ function refineMask(image:CanvasImageSource, wall:PersonMask, person?:PersonMask
       if(total>0)next[i]=acc/total;
     }
     refined=next;
+  }
+  // Face micro-details can be brighter than skin and are not separate classes
+  // in selfie segmentation. Protect them using actual local paint contrast.
+  // Unlike dilating foreground, this leaves wall-colored pixels outside a face
+  // available for whitening all the way up to the real color boundary.
+  const nearFace=maxFilter(face,w,h,Math.max(3,Math.round(Math.max(w,h)*.018)));
+  const notPeople=new Float32Array(n);
+  for(let i=0;i<n;i++)notPeople[i]=1-people[i];
+  const coreOutside=maxFilter(notPeople,w,h,Math.max(1,Math.round(Math.max(w,h)*.003)));
+  const stride=w+1,sz=stride*(h+1),countIntegral=new Float64Array(sz),ai=new Float64Array(sz),bi=new Float64Array(sz),li=new Float64Array(sz);
+  for(let y=0;y<h;y++){
+   let sc=0,sa=0,sb=0,sl=0;
+   for(let x=0;x<w;x++){
+    const i=y*w+x,j=(y+1)*stride+x+1;
+    if(raw[i]>.96&&nearPeople[i]<.1){sc++;sa+=A[i];sb+=B[i];sl+=L[i];}
+    countIntegral[j]=countIntegral[j-stride]+sc;ai[j]=ai[j-stride]+sa;bi[j]=bi[j-stride]+sb;li[j]=li[j-stride]+sl;
+   }
+  }
+  const rr=Math.max(12,Math.round(Math.max(w,h)*.055));
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const i=y*w+x;
+   if(coreOutside[i]<.035){refined[i]=0;continue;}
+   if(nearFace[i]<.18||nearPeople[i]<.25||refined[i]<.002)continue;
+   const x0=Math.max(0,x-rr),x1=Math.min(w,x+rr+1),y0=Math.max(0,y-rr),y1=Math.min(h,y+rr+1);
+   const sum=(v:Float64Array)=>v[y1*stride+x1]-v[y0*stride+x1]-v[y1*stride+x0]+v[y0*stride+x0];
+   const c=sum(countIntegral);
+   if(c<12){if(people[i]>.65||face[i]>.35)refined[i]=0;continue;}
+   const aa=sum(ai)/c,bb=sum(bi)/c,ll=sum(li)/c;
+   const colorDistance=Math.hypot(A[i]-aa,B[i]-bb);
+   // Mouth, lips, nose and teeth differ from the neighboring paint. Require
+   // positive face evidence or strong foreground adjacency, never a box.
+   if((people[i]>.12||face[i]>.06||nearFace[i]>.5)&&
+      (colorDistance>10||Math.abs(L[i]-ll)>20))refined[i]=0;
+   else if(people[i]>.9&&face[i]>.3)refined[i]=0;
   }
   return {width:w,height:h,data:refined};
 }

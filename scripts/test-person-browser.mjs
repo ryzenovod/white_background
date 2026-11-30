@@ -50,13 +50,28 @@ try{
     for(let y=0;y<rh;y++)for(let x=0;x<rw;x++){const i=(Math.round(y*(canvas.height-1)/(rh-1))*canvas.width+Math.round(x*(canvas.width-1)/(rw-1)))*4,j=y*rw+x,l=srgbToLab(original.data[i],original.data[i+1],original.data[i+2]);L[j]=l.L;A[j]=l.a;B[j]=l.b;W[j]=wallMask.data[Math.round(y/(rh-1)*(wallMask.height-1))*wallMask.width+Math.round(x/(rw-1)*(wallMask.width-1))];}
     const tr=detectMaterialTrim(L,A,B,rw,rh,W);
     const detail=objects.map(([x,y])=>{const i=Math.round(y*(rh-1))*rw+Math.round(x*(rw-1));return {x,y,L:L[i],A:A[i],B:B[i],trim:tr[i]};});
-    results.push({name,walls:walls.map(roi),objects:objects.map(roi),broad,detail,coverage:out.wallCoveragePercent,before,after});
+    const facePoints=name.includes('team')?[[311,161],[312,160],[313,161],[310,162],[319,153],[323,171],[310,148]]:name.includes('office')?[[239,101],[244,99],[251,98]]:[];
+    const faceCheck=facePoints.map(([px,py])=>{
+      const cx=Math.round(px/479*(canvas.width-1)),cy=Math.round(py/357*(canvas.height-1));
+      let max=0,sum=0,n=0,person=0,face=0,wall=0;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+        const x=cx+dx,y=cy+dy,i=(y*canvas.width+x)*4;
+        const d=Math.max(...[0,1,2].map(k=>Math.abs(original.data[i+k]-out.output[i+k])));
+        max=Math.max(max,d);sum+=d;n++;
+        const p=Math.round(y/(canvas.height-1)*(personMask.height-1))*personMask.width+Math.round(x/(canvas.width-1)*(personMask.width-1));
+        person+=personMask.data[p];face+=personMask.faceData?.[p]??0;
+        wall+=wallMask.data[Math.round(y/(canvas.height-1)*(wallMask.height-1))*wallMask.width+Math.round(x/(canvas.width-1)*(wallMask.width-1))];
+      }
+      return {px,py,max,mean:sum/n,person:person/n,face:face/n,wall:wall/n};
+    });
+    results.push({name,walls:walls.map(roi),objects:objects.map(roi),broad,detail,faceCheck,coverage:out.wallCoveragePercent,before,after});
   }
   return results;
  });
  for(const r of results){console.log('QA_BEFORE '+r.name+' '+r.before);console.log('QA_AFTER '+r.name+' '+r.after);delete r.before;delete r.after;}
  console.log('SCENE_QA '+JSON.stringify(results));
  for(const r of results){
+   for(const f of r.faceCheck)assert.ok(f.max<=1,r.name+' facial detail changed '+JSON.stringify(f));
    for(const o of r.objects)assert.ok(o.diff<5, r.name+' protected object changed '+JSON.stringify(o));
    for(const p of r.broad)assert.ok(p.bad<.03,r.name+' wall patch defect '+JSON.stringify(p));
    for(const w of r.walls){assert.ok(w.yellow<7,r.name+' wall still yellow '+JSON.stringify(w));assert.ok(w.outL>75,r.name+' wall too dark '+JSON.stringify(w));}
