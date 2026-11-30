@@ -126,5 +126,28 @@ function refineMask(image:CanvasImageSource, wall:PersonMask, person?:PersonMask
    if(size[id]>=30&&mean>.62&&certain[id]/size[id]>.35)result[i]=1;
    else if(size[id]>=30&&mean<.12)result[i]=0;
   }
-  return {width:w,height:h,data:result};
+  // Smooth only one/two-pixel irregularities along non-person boundaries.
+  // Joint Lab weights stop the filter at real material edges; a person
+  // boundary is explicitly excluded so a silhouette cannot reappear.
+  let refined=result;
+  for(let pass=0;pass<2;pass++){
+    const next=refined.slice();
+    for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
+      const i=y*w+x;if(nearPeople[i]>.12)continue;
+      let lo=refined[i],hi=lo;
+      for(const j of [i-1,i+1,i-w,i+w]){lo=Math.min(lo,refined[j]);hi=Math.max(hi,refined[j]);}
+      if(hi-lo<.025)continue;
+      let total=0,acc=0;
+      for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){
+        const xx=x+dx,yy=y+dy;if(xx<0||xx>=w||yy<0||yy>=h)continue;
+        const j=yy*w+xx;if(nearPeople[j]>.12)continue;
+        const dl=L[i]-L[j],da=A[i]-A[j],db=B[i]-B[j];
+        const weight=Math.exp(-.30*(dx*dx+dy*dy)-(dl*dl+da*da+db*db)/72);
+        total+=weight;acc+=weight*refined[j];
+      }
+      if(total>0)next[i]=acc/total;
+    }
+    refined=next;
+  }
+  return {width:w,height:h,data:refined};
 }

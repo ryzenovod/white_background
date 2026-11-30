@@ -297,3 +297,15 @@ test('tinted neutral walls remain neutral even at the edges of a smooth gradient
  const out=processImageBuffer(src,w,h,{settings:DEFAULT_SETTINGS,wallMask:{width:w,height:h,data}}).output;
  for(let i=0;i<out.length;i+=4){const l=srgbToLab(out[i],out[i+1],out[i+2]);assert.ok(Math.abs(l.a)<4&&Math.abs(l.b)<4,'Tinted wall must not have speckles');}
 });
+
+test('semantic mask keeps the person intact and whitens the first adjacent wall pixel', () => {
+ const w=200,h=120,src=new Uint8ClampedArray(w*h*4),data=new Float32Array(w*h).fill(1);
+ fillRect(src,w,0,0,w,h,222,190,145);
+ fillRect(src,w,70,20,130,120,183,131,102);
+ for(let y=20;y<h;y++)for(let x=70;x<130;x++)data[y*w+x]=0;
+ const out=processImageBuffer(src,w,h,{settings:DEFAULT_SETTINGS,wallMask:{width:w,height:h,data}}).output;
+ for(let y=20;y<h;y++){
+  for(let x=70;x<130;x++){const i=(y*w+x)*4;assert.deepEqual(out.slice(i,i+4),src.slice(i,i+4));}
+  for(const x of [68,69,130,131]){const i=(y*w+x)*4;const l=srgbToLab(out[i],out[i+1],out[i+2]);assert.ok(Math.abs(l.b)<4&&l.L>85,'Wall halo at '+x+','+y);}
+ }
+});

@@ -609,6 +609,12 @@ export function processImageBuffer(
     throw new Error('Invalid person protection mask');
   }
 
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || source.length !== width * height * 4) {
+    throw new Error('Invalid source image dimensions');
+  }
+  if (wallMask && (!Number.isInteger(wallMask.width) || !Number.isInteger(wallMask.height) || wallMask.width < 1 || wallMask.height < 1 || wallMask.data.length !== wallMask.width * wallMask.height)) {
+    throw new Error('Invalid wall mask dimensions');
+  }
   const autoWall = estimateWallColor(source, width, height);
   let activeWall: WallColorSample = autoWall;
 
@@ -642,13 +648,7 @@ export function processImageBuffer(
   const satScale = 1 + (satShift / 100) * 0.7;
 
   // Step 1: Fast downsampled spatial prior for subject vs. wall separation
-  const { prior, pw, ph } = computeSpatialWallPrior(
-    source,
-    width,
-    height,
-    activeWall.lab,
-    protectionNorm
-  );
+  const spatialPrior = wallMask ? null : computeSpatialWallPrior(source, width, height, activeWall.lab, protectionNorm);
 
   // A local illumination field separates broad shadows from dark, sharp-edged
   // letters/signs painted or mounted on the wall. Work at a bounded resolution.
@@ -702,7 +702,7 @@ export function processImageBuffer(
       const lab = srgbToLab(r, g, b);
 
       // Full-resolution pixel-accurate likelihood (guarantees razor-sharp hair, clothing & logo edges)
-      const pixelWall = evaluatePixelWallLikelihood(
+      const pixelWall = spatialPrior ? evaluatePixelWallLikelihood(
         r,
         g,
         b,
@@ -711,11 +711,11 @@ export function processImageBuffer(
         lab.b,
         activeWall.lab,
         protectionNorm
-      );
+      ) : 0;
 
       let m = 0;
-      if (pixelWall > 0.005) {
-        const spatial = sampleBilinear(prior, pw, ph, x * invW, ny);
+      if (spatialPrior && pixelWall > 0.005) {
+        const spatial = sampleBilinear(spatialPrior.prior, spatialPrior.pw, spatialPrior.ph, x * invW, ny);
         // Geometric-weighted fusion: both full-res pixel chroma AND smooth spatial prior must agree
         // when protection is high; stays crisp along logo and hair edges without halos.
         // Strong wall evidence is enough on its own. Spatial support only rescues

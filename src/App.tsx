@@ -142,21 +142,27 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedPhoto]);
+  }, [selectedPhoto?.id, selectedPhoto?.file]);
 
   // Re-run local color-correction preview when settings, reference, or preview source change
   useEffect(() => {
     if (!previewSource) return;
     setIsRenderingPreview(true);
     const timer = window.setTimeout(() => {
-      const buffers = renderPreviewBuffers(
-        previewSource,
-        settings,
-        customWallSample,
-        referenceProfile?.wallSample ?? null
-      );
-      setRenderedPreview(buffers);
-      setIsRenderingPreview(false);
+      try {
+        const buffers = renderPreviewBuffers(
+          previewSource,
+          settings,
+          customWallSample,
+          referenceProfile?.wallSample ?? null
+        );
+        setRenderedPreview(buffers);
+      } catch (err) {
+        setRenderedPreview(null);
+        setPreviewError('Ошибка обработки: ' + (err instanceof Error ? err.message : 'неизвестная ошибка'));
+      } finally {
+        setIsRenderingPreview(false);
+      }
     }, 18);
 
     return () => window.clearTimeout(timer);

@@ -52,13 +52,23 @@ jobs:
       - name: Browser smoke test for local person segmentation
         run: |
           bun add --dev --exact playwright@1.51.1
-          bunx playwright install chromium
+          bunx playwright install --with-deps chromium webkit
           bun run dev -- --port 4173 > /tmp/white-background-vite.log 2>&1 &
           for i in $(seq 1 30); do
             curl -fsS http://localhost:4173/ >/dev/null && break
             sleep 1
           done
           node scripts/test-person-browser.mjs
+      - name: Test actual production site and ZIP export at GitHub Pages subpath
+        run: |
+          mkdir -p /tmp/pages-qa
+          ln -s "$PWD/dist" /tmp/pages-qa/white_background
+          python3 -m http.server 4174 --directory /tmp/pages-qa > /tmp/white-background-pages.log 2>&1 &
+          for i in $(seq 1 20); do
+            curl -fsS http://127.0.0.1:4174/white_background/ >/dev/null && break
+            sleep 1
+          done
+          node scripts/test-production.mjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
