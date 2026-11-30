@@ -14,9 +14,9 @@ async function run(browserType, count) {
   await page.locator('input[type=file]').first().setInputFiles(names.slice(0,count).map(n=>'src/assets/images/'+n));
   await page.waitForFunction(()=>/Стена\s*\d+\s*%/.test(document.body.innerText),null,{timeout:180000});
   assert.equal(await page.locator('[role=alert]').count(),0,'Preview error');
-  await page.getByRole('button',{name:'PNG',exact:true}).click();
+  await page.getByText('PNG',{exact:true}).first().click();
   const downloading=page.waitForEvent('download',{timeout:300000});
-  await page.getByRole('button',{name:/Обработать серию/}).first().click();
+  await page.getByText(/Обработать серию/).first().click();
   const dl=await downloading;
   const path=await dl.path();assert.ok(path);
   const zip=await JSZip.loadAsync(await fs.readFile(path));
@@ -51,7 +51,7 @@ async function run(browserType, count) {
   }
   assert.deepEqual(errors,[],'Browser JS errors');
   console.log('PRODUCTION_PASS',browserType.name(),count);
- } finally {await browser.close();}
+ } catch(err) { console.log('PRODUCTION_FAILURE',browserType.name(),String(err)); throw err; } finally {await browser.close();}
 }
 await run(chromium,3);
 await run(webkit,1);
