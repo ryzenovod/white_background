@@ -649,6 +649,23 @@ export function processImageBuffer(
     protectionNorm
   );
 
+  // A local illumination field separates broad shadows from dark, sharp-edged
+  // letters/signs painted or mounted on the wall. Work at a bounded resolution.
+  const lw = Math.max(1, Math.round(width * Math.min(1, 512 / Math.max(width, height))));
+  const lh = Math.max(1, Math.round(height * Math.min(1, 512 / Math.max(width, height))));
+  let illumination: Float32Array | undefined;
+  if (wallMask) {
+    const local = new Float32Array(lw * lh);
+    for (let y = 0; y < lh; y++) for (let x = 0; x < lw; x++) {
+      const i = (Math.round(y * (height - 1) / Math.max(1, lh - 1)) * width +
+        Math.round(x * (width - 1) / Math.max(1, lw - 1))) * 4;
+      local[y * lw + x] = srgbToLab(source[i], source[i+1], source[i+2]).L;
+    }
+    const fine = boxBlurMask(local, lw, lh, Math.max(2, Math.round(Math.max(lw, lh) * 0.014)));
+    const broad = boxBlurMask(local, lw, lh, Math.max(4, Math.round(Math.max(lw, lh) * 0.037)));
+    illumination = new Float32Array(local.length);
+    for (let i = 0; i < local.length; i++) illumination[i] = Math.max(fine[i], broad[i]);
+  }
   const output = new Uint8ClampedArray(source.length);
   const maskOverlay = generateMaskOverlay ? new Uint8ClampedArray(source.length) : undefined;
 
@@ -698,7 +715,10 @@ export function processImageBuffer(
         // Wall semantics drive the correction, not pixel color. Preserve dark
         // lettering and clearly non-paint colors even inside the coarse wall mask.
         const chroma = Math.hypot(lab.a, lab.b);
-        const darkInk = smoothstep(25, 49, lab.L);
+        const localL = illumination ? sampleBilinear(illumination, lw, lh, x * invW, ny) : lab.L;
+        const contrast = Math.max(0, localL - lab.L);
+        // Dark local detail is protected; broad, smooth shadows may be very dark.
+        const darkInk = smoothstep(14, 27, lab.L) * (1 - smoothstep(4, 13, contrast));
         const redInk = 1 - smoothstep(0.45, 0.85, lab.a / Math.max(lab.b, 1)) * smoothstep(10, 22, chroma);
         const coolInk = 1 - Math.max(1 - smoothstep(-12, -3, lab.b), 1 - smoothstep(-13, -4, lab.a)) * smoothstep(7, 17, chroma);
         const objectGuard = darkInk * redInk * coolInk;

@@ -36,10 +36,18 @@ try{
       }
       return {nx,ny,diff:diff/count,origB:origB/count,yellow:yellow/count,wall:wall/count,person:person/count,origL:origL/count,outL:outL/count};
     }
-    results.push({name,walls:walls.map(roi),objects:objects.map(roi),coverage:out.wallCoveragePercent});
+    const preview=document.createElement('canvas');
+    preview.width=480;preview.height=Math.round(480*canvas.height/canvas.width);
+    const pc=preview.getContext('2d');pc.drawImage(canvas,0,0,preview.width,preview.height);
+    const before=preview.toDataURL('image/jpeg',0.65);
+    ctx.putImageData(new ImageData(out.output,canvas.width,canvas.height),0,0);
+    pc.drawImage(canvas,0,0,preview.width,preview.height);
+    const after=preview.toDataURL('image/jpeg',0.65);
+    results.push({name,walls:walls.map(roi),objects:objects.map(roi),coverage:out.wallCoveragePercent,before,after});
   }
   return results;
  });
+ for(const r of results){console.log('QA_BEFORE '+r.name+' '+r.before);console.log('QA_AFTER '+r.name+' '+r.after);delete r.before;delete r.after;}
  console.log('SCENE_QA '+JSON.stringify(results));
  for(const r of results){
    for(const o of r.objects)assert.ok(o.diff<5, r.name+' protected object changed '+JSON.stringify(o));
