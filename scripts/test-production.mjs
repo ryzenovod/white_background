@@ -15,6 +15,7 @@ async function run(browserType, count) {
   page.on('response',r=>{if(r.status()>=400)console.log('HTTP_ERROR',browserType.name(),r.status(),r.url());});
   await page.goto('http://127.0.0.1:4174/white_background/');
   await page.locator('input[type=file]').first().setInputFiles(names.slice(0,count).map(n=>'src/assets/images/'+n));
+  await page.getByTestId('original-while-loading').locator('img').waitFor({state:'visible',timeout:10000});
   await page.waitForFunction(()=>/Стена\s*\d+\s*%/.test(document.body.innerText)||document.querySelector('[role=alert]')!==null,null,{timeout:180000}).catch(async err=>{console.log('PREVIEW_TIMEOUT_BODY',browserType.name(),(await page.locator('body').innerText()).slice(0,3000));throw err;});
   if(await page.locator('[role=alert]').count())throw Error('Preview error: '+await page.locator('[role=alert]').first().innerText());
   assert.equal(await page.locator('[role=alert]').count(),0,'Preview error');

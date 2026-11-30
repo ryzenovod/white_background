@@ -25,6 +25,7 @@ import {
   samplePreviewWallAtNormalizedPoint,
   triggerBrowserDownload,
 } from './engine/batchProcessor';
+import { subscribeInferenceProgress, type InferenceProgress } from './engine/inferenceClient';
 import { loadDemoPhotoFiles } from './data/demoPhotos';
 import { TopBar } from './components/TopBar';
 import { PhotoQueueRail } from './components/PhotoQueueRail';
@@ -76,6 +77,9 @@ export default function App() {
   const [renderedPreview, setRenderedPreview] = useState<RenderedPreviewBuffers | null>(null);
   const [isRenderingPreview, setIsRenderingPreview] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [inferenceProgress,setInferenceProgress]=useState<InferenceProgress|null>(null);
+  const [originalPreview,setOriginalPreview]=useState<{id:string;url:string}|null>(null);
+  useEffect(()=>subscribeInferenceProgress(setInferenceProgress),[]);
 
   const [exportSettings, setExportSettings] = useState<ExportSettings>({
     format: 'original',
@@ -111,6 +115,13 @@ export default function App() {
 
   const selectedPhoto = selectedPhotoIndex >= 0 ? photos[selectedPhotoIndex] : null;
 
+  useEffect(()=>{
+    if(!selectedPhoto){setOriginalPreview(null);return;}
+    const url=URL.createObjectURL(selectedPhoto.file);
+    setOriginalPreview({id:selectedPhoto.id,url});
+    return ()=>URL.revokeObjectURL(url);
+  },[selectedPhoto?.id,selectedPhoto?.file]);
+
   // Decode selected photo into preview ImageData whenever selection changes
   useEffect(() => {
     let cancelled = false;
@@ -121,6 +132,7 @@ export default function App() {
     }
 
     setPreviewError(null);
+    setInferenceProgress(null);
     setPreviewSource(null);
     setRenderedPreview(null);
     setIsRenderingPreview(true);
@@ -470,6 +482,23 @@ export default function App() {
             onClearAll={handleClearAll}
           />
 
+          {selectedPhoto && !renderedPreview ? (
+            <section className="flex-1 min-w-0 min-h-[380px] flex flex-col bg-[#0e1012]" data-testid="original-while-loading">
+              <div className="px-4 py-3 border-b border-[#25272c] text-sm">Оригинал · {selectedPhoto.name}</div>
+              <div className="relative flex-1 min-h-0 flex items-center justify-center p-4">
+                {originalPreview?.id===selectedPhoto.id && <img src={originalPreview.url} alt="Исходная фотография" className="max-w-full max-h-[70vh] object-contain rounded" />}
+                <div className="absolute bottom-5 left-4 right-4 rounded bg-[#181a1f]/95 p-3 text-sm" role="status">
+                  {previewError ? 'Предпросмотр не обработан. Исходная фотография не изменена.' :
+                    inferenceProgress?.phase==='download' ?
+                      'Загрузка модели '+(inferenceProgress.kind==='walls'?'стен':'людей')+' · '+Math.round((inferenceProgress.loaded??0)/1048576)+' / '+(inferenceProgress.total?Math.round(inferenceProgress.total/1048576):'…')+' МБ' :
+                    inferenceProgress?.phase==='initialize'?'Подготовка модели…':
+                    inferenceProgress?.phase==='inference'?'Распознавание '+(inferenceProgress.kind==='walls'?'стен':'людей')+'…':'Подготовка фотографии…'}
+                  {!previewError && inferenceProgress?.phase==='download' && !!inferenceProgress.total && <progress className="block w-full mt-2" value={inferenceProgress.loaded??0} max={inferenceProgress.total} />}
+                  {!previewError && <div className="mt-1 text-xs text-gray-400">Первая загрузка модели может занять несколько минут. Фото не отправляются на сервер.</div>}
+                </div>
+              </div>
+            </section>
+          ) : (
           <BeforeAfterCanvas
             photo={selectedPhoto}
             photoIndex={selectedPhotoIndex}
@@ -502,6 +531,7 @@ export default function App() {
             onLoadDemo={handleLoadDemo}
             stats={renderedPreview?.stats ?? null}
           />
+          )}
 
           <InspectorPanel
             settings={settings}

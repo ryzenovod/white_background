@@ -51,6 +51,8 @@ jobs:
           cp node_modules/onnxruntime-web/dist/ort.wasm.min.mjs public/vision/ort/
           curl --fail --location --retry 3 -o public/vision/walls.onnx https://huggingface.co/JElvis/upernet-convnext-tiny-ade-onnx/resolve/a8e2807/model.onnx
           curl --fail --location --retry 3 -o public/vision/UPERNET-LICENSE.txt https://huggingface.co/JElvis/upernet-convnext-tiny-ade-onnx/resolve/a8e2807/LICENSE
+      - name: Split models into content-addressed static assets
+        run: python scripts/split-models.py
       - name: Test color correction
         run: bun test src/engine/colorCorrection.test.ts
       - name: Build
