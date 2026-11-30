@@ -16,6 +16,7 @@ try{
    ['demo_team_meeting_1796029503121.jpg',[[.75,.14],[.49,.45],[.95,.59]],[[.79,.69],[.76,.84],[.10,.87],[.29,.51],[.428,.20],[.94,.865]]]
   ];
   const results=[];
+  const {detectTrim}=await import('/src/engine/trimProtection.ts');
   for(const [name,walls,objects] of specs){
     const img=new Image();img.src='/src/assets/images/'+name;await img.decode();
     const canvas=document.createElement('canvas');canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
@@ -43,7 +44,8 @@ try{
     ctx.putImageData(new ImageData(out.output,canvas.width,canvas.height),0,0);
     pc.drawImage(canvas,0,0,preview.width,preview.height);
     const after=preview.toDataURL('image/jpeg',0.65);
-    results.push({name,walls:walls.map(roi),objects:objects.map(roi),coverage:out.wallCoveragePercent,before,after});
+    const broad=walls.map(([x,y])=>{let bad=0,total=0;for(let dy=-18;dy<=18;dy++)for(let dx=-18;dx<=18;dx++){const i=(Math.round(y*(canvas.height-1))+dy)*canvas.width*4+(Math.round(x*(canvas.width-1))+dx)*4;const l=srgbToLab(out.output[i],out.output[i+1],out.output[i+2]);if(Math.abs(l.b)>7||Math.abs(l.a)>7||l.L<75)bad++;total++;}return {x,y,bad:bad/total};});
+    results.push({name,walls:walls.map(roi),objects:objects.map(roi),broad,coverage:out.wallCoveragePercent,before,after});
   }
   return results;
  });
@@ -51,6 +53,7 @@ try{
  console.log('SCENE_QA '+JSON.stringify(results));
  for(const r of results){
    for(const o of r.objects)assert.ok(o.diff<5, r.name+' protected object changed '+JSON.stringify(o));
+   for(const p of r.broad)assert.ok(p.bad<.03,r.name+' wall patch defect '+JSON.stringify(p));
    for(const w of r.walls){assert.ok(w.yellow<7,r.name+' wall still yellow '+JSON.stringify(w));assert.ok(w.outL>75,r.name+' wall too dark '+JSON.stringify(w));}
  }
 }finally{await browser.close();}
