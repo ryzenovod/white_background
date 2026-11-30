@@ -23,8 +23,8 @@ export function alignArchitecturalEdges(mask:Float32Array,L:Float32Array,A:Float
     const left=at(a,Math.max(0,c-limit)),right=at(a,Math.min(across-1,c+limit));
     const diff=mask[right]-mask[left];
     if(Math.abs(diff)<.45)continue;
-    const strength=delta(at(a,c-1),at(a,c+1));
-    if(strength<3.5||strength<delta(at(a,c-2),at(a,c))||strength<delta(at(a,c),at(a,c+2)))continue;
+    const strength=delta(at(a,c-1),at(a,c));
+    if(strength<2.5||strength<delta(at(a,c-2),at(a,c-1))||strength<delta(at(a,c),at(a,c+1)))continue;
     points.push({a,c,sign:diff>0?1:0,strength});
    }
   }
@@ -66,10 +66,10 @@ export function alignArchitecturalEdges(mask:Float32Array,L:Float32Array,A:Float
     // Snap to the closest real edge, avoiding the stair-step of a coarse mask.
     let edge=q,best=0;
     for(let c=Math.max(2,q-2);c<=Math.min(across-3,q+2);c++){
-     const d=delta(at(a,c-1),at(a,c+1))-.6*Math.abs(c-q);
+     const d=delta(at(a,c-1),at(a,c))-.6*Math.abs(c-q);
      if(d>best){best=d;edge=c;}
     }
-    if(best<2.5)continue;
+    if(best<2)continue;
     const low=at(a,Math.max(0,edge-radius)),high=at(a,Math.min(across-1,edge+radius));
     if((line.sign?mask[high]-mask[low]:mask[low]-mask[high])<.55)continue;
     // Limit edits to the transition corridor, not objects entirely on one side.
