@@ -76,7 +76,11 @@ function refineMask(image:CanvasImageSource, wall:PersonMask, person?:PersonMask
     // Do not expand wall segmentation across narrow non-person objects such as
     // wooden trim, lamps and furniture. Refine only the uncertain person border.
     const p=people[i];
-    if(nearPeople[i]<0.12 || (p<0.08 && wallOnly[i]<0.30)) result[i]=raw[i];
+    if(nearPeople[i]<0.12) {
+      // Refine both sides of architectural boundaries using image edges,
+      // not the coarse semantic contour. Keep confident interiors fixed.
+      result[i]=nearObject[i]<.18?1:nearWall[i]<.18?0:edge;
+    } else if(p<0.08 && wallOnly[i]<0.30) result[i]=raw[i];
     else result[i]=edge;
   }
   // Vote on edge-connected image regions rather than leave a soft semantic
