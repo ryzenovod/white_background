@@ -9,10 +9,14 @@ async function run(browserType, count) {
  const browser=await browserType.launch({headless:true});
  try {
   const page=await browser.newPage({acceptDownloads:true,viewport:{width:1440,height:1000}});
-  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.log('BROWSER_ERROR',browserType.name(),e.message);});
+  page.on('console',m=>{if(m.type()==='error'||m.type()==='warning')console.log('BROWSER_CONSOLE',browserType.name(),m.type(),m.text());});
+  page.on('requestfailed',r=>console.log('REQUEST_FAILED',browserType.name(),r.url(),r.failure()?.errorText));
+  page.on('response',r=>{if(r.status()>=400)console.log('HTTP_ERROR',browserType.name(),r.status(),r.url());});
   await page.goto('http://127.0.0.1:4174/white_background/');
   await page.locator('input[type=file]').first().setInputFiles(names.slice(0,count).map(n=>'src/assets/images/'+n));
-  await page.waitForFunction(()=>/Стена\s*\d+\s*%/.test(document.body.innerText),null,{timeout:180000});
+  await page.waitForFunction(()=>/Стена\s*\d+\s*%/.test(document.body.innerText)||document.querySelector('[role=alert]')!==null,null,{timeout:180000}).catch(async err=>{console.log('PREVIEW_TIMEOUT_BODY',browserType.name(),(await page.locator('body').innerText()).slice(0,3000));throw err;});
+  if(await page.locator('[role=alert]').count())throw Error('Preview error: '+await page.locator('[role=alert]').first().innerText());
   assert.equal(await page.locator('[role=alert]').count(),0,'Preview error');
   await page.getByText('PNG',{exact:true}).first().click();
   const downloading=page.waitForEvent('download',{timeout:300000});
@@ -53,5 +57,6 @@ async function run(browserType, count) {
   console.log('PRODUCTION_PASS',browserType.name(),count);
  } catch(err) { console.log('PRODUCTION_FAILURE',browserType.name(),String(err)); throw err; } finally {await browser.close();}
 }
-await run(chromium,3);
-await run(webkit,1);
+const target=process.argv[2];
+if(!target||target==='chromium')await run(chromium,3);
+if(!target||target==='webkit')await run(webkit,1);
