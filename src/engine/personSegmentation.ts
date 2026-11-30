@@ -1,73 +1,52 @@
-import { FilesetResolver, ImageSegmenter } from '@mediapipe/tasks-vision';
 import type { PersonMask } from './colorCorrection';
 
-let segmenterPromise: Promise<ImageSegmenter> | undefined;
-const assetRoot = new URL('./vision/', document.baseURI).href;
-
-async function getSegmenter(): Promise<ImageSegmenter> {
-  if (!segmenterPromise) {
-    segmenterPromise = (async () => {
-      const fileset = await FilesetResolver.forVisionTasks(assetRoot + 'wasm');
-      return ImageSegmenter.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: assetRoot + 'selfie_multiclass_256x256.tflite', delegate: 'CPU' },
-        runningMode: 'IMAGE',
-        outputCategoryMask: false,
-        outputConfidenceMasks: true,
-      });
-    })().catch((err) => { segmenterPromise = undefined; throw err; });
+let sessionPromise: Promise<{ort: typeof import('onnxruntime-web/wasm'); session: import('onnxruntime-web').InferenceSession}> | undefined;
+async function getSession(){
+  if(!sessionPromise){
+    sessionPromise=(async()=>{
+      const ort=await import('onnxruntime-web/wasm');
+      ort.env.wasm.numThreads=1;
+      ort.env.wasm.wasmPaths=new URL('./vision/ort/',document.baseURI).href;
+      const session=await ort.InferenceSession.create(new URL('./vision/person.onnx',document.baseURI).href,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
+      return {ort,session};
+    })().catch(err=>{sessionPromise=undefined;throw err;});
   }
-  return segmenterPromise;
+  return sessionPromise;
 }
 
-// A small margin protects hair, neck edges and clothing from downsampled mask uncertainty.
-export function expandForeground(data: Float32Array, width: number, height: number, radius: number): Float32Array {
-  const tmp = new Float32Array(data.length);
-  const dst = new Float32Array(data.length);
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    let max = 0;
-    for (let d = -radius; d <= radius; d++) max = Math.max(max, data[y * width + Math.max(0, Math.min(width - 1, x + d))]);
-    tmp[y * width + x] = max;
-  }
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    let max = 0;
-    for (let d = -radius; d <= radius; d++) max = Math.max(max, tmp[Math.max(0, Math.min(height - 1, y + d)) * width + x]);
-    dst[y * width + x] = max;
-  }
-  return dst;
-}
-
-export async function buildPersonMask(image: CanvasImageSource, width: number, height: number): Promise<PersonMask> {
-  const model = await getSegmenter();
-  const canvas = document.createElement('canvas');
-  const scale = Math.min(1, 512 / Math.max(width, height));
-  canvas.width = Math.max(1, Math.round(width * scale));
-  canvas.height = Math.max(1, Math.round(height * scale));
-  try {
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D недоступен');
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    // Use the synchronous callback API and copy the data before the result expires.
-    let mask: PersonMask | undefined;
-    model.segment(canvas, (result) => {
-      const background = result.confidenceMasks?.[0];
-      if (!background || (result.confidenceMasks?.length ?? 0) !== 6) throw new Error('Некорректная маска человека');
-      const w = background.width, h = background.height;
-      const bg = background.getAsFloat32Array();
-      if (bg.length !== w * h || w < 1 || h < 1) throw new Error('Некорректный размер маски');
-      const fg = new Float32Array(bg.length);
-      for (let i = 0; i < bg.length; i++) {
-        if (!Number.isFinite(bg[i])) throw new Error('Некорректная вероятность маски');
-        // Multiclass softmax leaves a small nonzero probability even on clear walls.
-        // Remove that noise floor before expanding the foreground.
-        const t = Math.max(0, Math.min(1, (1 - bg[i] - 0.10) / 0.30));
-        fg[i] = t * t * (3 - 2 * t);
-      }
-      mask = { width: w, height: h, data: fg };
-    });
-    if (!mask) throw new Error('Модель не вернула маску человека');
-    return mask;
-  } finally {
-    canvas.width = 0;
-    canvas.height = 0;
-  }
+/** Original Google six-class selfie model converted to ONNX.
+ * CPU/WASM only, no WebGL. RGB normalized to [-1,1] per model metadata. */
+export async function buildPersonMask(image: CanvasImageSource,width:number,height:number):Promise<PersonMask>{
+  if(width<1||height<1)throw Error('Invalid portrait image dimensions');
+  const {ort,session}=await getSession();
+  const size=256,plane=size*size;
+  const canvas=document.createElement('canvas');
+  canvas.width=size;canvas.height=size;
+  try{
+    const ctx=canvas.getContext('2d',{willReadFrequently:true});
+    if(!ctx)throw Error('Canvas 2D недоступен');
+    ctx.drawImage(image,0,0,size,size);
+    const pixels=ctx.getImageData(0,0,size,size).data;
+    const data=new Float32Array(plane*3);
+    for(let i=0;i<plane;i++)for(let c=0;c<3;c++)data[i*3+c]=pixels[i*4+c]/127.5-1;
+    const tensor=new ort.Tensor('float32',data,[1,size,size,3]);
+    try{
+      const result=await session.run({[session.inputNames[0]]:tensor});
+      try{
+        const logits=result[session.outputNames[0]],dims=logits.dims;
+        if(dims.length!==4||dims[0]!==1||dims[1]!==size||dims[2]!==size||dims[3]!==6)throw Error('Invalid portrait model output: '+dims.join(','));
+        const values=logits.data as Float32Array,fg=new Float32Array(plane);
+        for(let i=0;i<plane;i++){
+          const j=i*6;
+          let max=-Infinity;for(let c=0;c<6;c++)max=Math.max(max,values[j+c]);
+          if(!Number.isFinite(max))throw Error('Invalid portrait model probability');
+          let total=0;for(let c=0;c<6;c++)total+=Math.exp(values[j+c]-max);
+          const bg=Math.exp(values[j]-max)/total;
+          const t=Math.max(0,Math.min(1,(1-bg-.10)/.30));
+          fg[i]=t*t*(3-2*t);
+        }
+        return {width:size,height:size,data:fg};
+      }finally{for(const x of Object.values(result))x.dispose();}
+    }finally{tensor.dispose();}
+  }finally{canvas.width=0;canvas.height=0;}
 }

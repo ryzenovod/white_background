@@ -1,4 +1,4 @@
-import { chromium, webkit } from 'playwright';
+import { chromium, firefox, webkit } from 'playwright';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import JSZip from 'jszip';
@@ -59,4 +59,5 @@ async function run(browserType, count) {
 }
 const target=process.argv[2];
 if(!target||target==='chromium')await run(chromium,3);
-if(!target||target==='webkit')await run(webkit,1);
+if(!target||target==='firefox')await run(firefox,3);
+if(!target||target==='webkit')await run(webkit,3);

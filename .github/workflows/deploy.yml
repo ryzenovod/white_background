@@ -32,12 +32,17 @@ jobs:
           bun-version: latest
       - name: Install dependencies
         run: bun install --frozen-lockfile
-      - name: Install pinned local person segmentation runtime
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Convert original person model to CPU-only ONNX and verify parity
         run: |
-          bun add --exact @mediapipe/tasks-vision@0.10.21
-          mkdir -p public/vision/wasm
-          cp node_modules/@mediapipe/tasks-vision/wasm/* public/vision/wasm/
+          python -m pip install 'numpy==1.26.4' 'tensorflow-cpu==2.15.1' 'tf2onnx==1.16.1' 'onnx==1.16.2' 'onnxruntime==1.20.1' 'Pillow==11.1.0'
+          mkdir -p public/vision
           curl --fail --location --retry 3 -o public/vision/selfie_multiclass_256x256.tflite https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite
+          python -m tf2onnx.convert --tflite public/vision/selfie_multiclass_256x256.tflite --output public/vision/person.onnx --opset 17
+          python scripts/verify-person-model.py
+          rm public/vision/selfie_multiclass_256x256.tflite
       - name: Install local scene segmentation
         run: |
           bun add --exact onnxruntime-web@1.22.0
@@ -52,7 +57,7 @@ jobs:
       - name: Browser smoke test for local person segmentation
         run: |
           bun add --dev --exact playwright@1.51.1
-          bunx playwright install --with-deps chromium webkit
+          bunx playwright install --with-deps chromium firefox webkit
           bun run dev -- --port 4173 > /tmp/white-background-vite.log 2>&1 &
           for i in $(seq 1 30); do
             curl -fsS http://localhost:4173/ >/dev/null && break
