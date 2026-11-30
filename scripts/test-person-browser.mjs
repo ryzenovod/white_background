@@ -53,6 +53,29 @@ try{
     // Sample wall immediately beside architectural trim, not only its center.
     const edgePoints=name.includes('team')?[[.96,.826],[.975,.818],[.90,.84]]:name.includes('lobby')?[[.38,.035],[.42,.035],[.37,.12]]:[];
     const edgeCheck=edgePoints.map(roi);
+    const strips=name.includes('office')?[
+      {label:'wall beneath ceiling',box:[45,45,115,72],wall:true},
+      {label:'ceiling above wall',box:[45,31,105,35],wall:false},
+      {label:'wall-column top',box:[140,7,161,35],wall:true}
+    ]:name.includes('lobby')?[
+      {label:'wall along left junction',box:[175,26,182,125],wall:true},
+      {label:'wall below ceiling',box:[240,14,300,22],wall:true},
+      {label:'ceiling outside main wall',box:[115,10,150,25],wall:false}
+    ]:[
+      {label:'wall above baseboard',box:[419,288,469,296],wall:true},
+      {label:'right vertical trim',box:[200,15,211,75],wall:false}
+    ];
+    const stripCheck=strips.map(({label,box,wall})=>{
+      let total=0,bad=0,max=0;const [x0,y0,x1,y1]=box;
+      for(let y=Math.round(y0/357*(canvas.height-1));y<=Math.round(y1/357*(canvas.height-1));y++)for(let x=Math.round(x0/479*(canvas.width-1));x<=Math.round(x1/479*(canvas.width-1));x++){
+       const i=(y*canvas.width+x)*4;
+       const d=Math.max(...[0,1,2].map(c=>Math.abs(original.data[i+c]-out.output[i+c])));
+       const lab=srgbToLab(out.output[i],out.output[i+1],out.output[i+2]);
+       if(wall?Math.abs(lab.b)>7||lab.L<72:d>3)bad++;
+       max=Math.max(max,d);total++;
+      }
+      return {label,wall,bad:bad/total,max};
+    });
     const facePoints=name.includes('team')?[[311,161],[312,160],[313,161],[310,162],[319,153],[323,171],[310,148]]:name.includes('office')?[[239,101],[244,99],[251,98]]:[];
     const faceCheck=facePoints.map(([px,py])=>{
       const cx=Math.round(px/479*(canvas.width-1)),cy=Math.round(py/357*(canvas.height-1));
@@ -67,13 +90,14 @@ try{
       }
       return {px,py,max,mean:sum/n,person:person/n,face:face/n,wall:wall/n};
     });
-    results.push({name,walls:walls.map(roi),objects:objects.map(roi),broad,detail,faceCheck,edgeCheck,coverage:out.wallCoveragePercent,before,after});
+    results.push({name,walls:walls.map(roi),objects:objects.map(roi),broad,detail,faceCheck,edgeCheck,stripCheck,coverage:out.wallCoveragePercent,before,after});
   }
   return results;
  });
  for(const r of results){console.log('QA_BEFORE '+r.name+' '+r.before);console.log('QA_AFTER '+r.name+' '+r.after);delete r.before;delete r.after;}
  console.log('SCENE_QA '+JSON.stringify(results));
  for(const r of results){
+   for(const p of r.stripCheck)assert.ok(p.bad<.03,r.name+' boundary region defect '+JSON.stringify(p));
    for(const p of r.edgeCheck)assert.ok(p.yellow<7,r.name+' wall edge still yellow '+JSON.stringify(p));
    for(const f of r.faceCheck)assert.ok(f.max<=1,r.name+' facial detail changed '+JSON.stringify(f));
    for(const o of r.objects)assert.ok(o.diff<5, r.name+' protected object changed '+JSON.stringify(o));

@@ -309,3 +309,17 @@ test('semantic mask keeps the person intact and whitens the first adjacent wall 
   for(const x of [68,69,130,131]){const i=(y*w+x)*4;const l=srgbToLab(out[i],out[i+1],out[i+2]);assert.ok(Math.abs(l.b)<4&&l.L>85,'Wall halo at '+x+','+y);}
  }
 });
+
+test('architectural edge refinement follows the actual straight material boundary', async () => {
+ const {alignArchitecturalEdges}=await import('./architecturalEdges');
+ const w=240,h=180,n=w*h,L=new Float32Array(n),A=new Float32Array(n),B=new Float32Array(n),mask=new Float32Array(n),people=new Float32Array(n);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const i=y*w+x,wall=y>=36;
+  L[i]=wall?72:50;A[i]=wall?5:8;B[i]=wall?25:20;
+  mask[i]=y>=36+Math.round(6*Math.sin(x*.09))?1:0;
+ }
+ const out=alignArchitecturalEdges(mask,L,A,B,people,w,h);
+ let bad=0;
+ for(let y=30;y<44;y++)for(let x=12;x<w-12;x++)if((out[y*w+x]>.5)!==(y>=36))bad++;
+ assert.ok(bad<50,'Boundary follows semantic jagged contour: '+bad);
+});

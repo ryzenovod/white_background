@@ -2,6 +2,7 @@ import type { PersonMask } from './colorCorrection';
 import { graphRegions } from './materialTrim';
 import { srgbToLab } from './colorCorrection';
 import { inferMask } from './inferenceClient';
+import { alignArchitecturalEdges } from './architecturalEdges';
 
 export async function buildWallMask(image:CanvasImageSource,personMask?:PersonMask):Promise<PersonMask>{
  const size=512,plane=size*size;
@@ -120,6 +121,7 @@ function refineMask(image:CanvasImageSource, wall:PersonMask, person?:PersonMask
     }
     refined=next;
   }
+  refined=alignArchitecturalEdges(refined,L,A,B,nearPeople,w,h);
   // Face micro-details can be brighter than skin and are not separate classes
   // in selfie segmentation. Protect them using actual local paint contrast.
   // Unlike dilating foreground, this leaves wall-colored pixels outside a face
