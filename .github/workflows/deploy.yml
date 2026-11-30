@@ -43,7 +43,8 @@ jobs:
           bun add --exact onnxruntime-web@1.22.0
           mkdir -p public/vision/ort
           cp node_modules/onnxruntime-web/dist/ort-wasm* public/vision/ort/
-          curl --fail --location --retry 3 -o public/vision/walls.onnx https://huggingface.co/Xenova/segformer-b2-finetuned-ade-512-512/resolve/main/onnx/model_quantized.onnx
+          curl --fail --location --retry 3 -o public/vision/walls.onnx https://huggingface.co/JElvis/upernet-convnext-tiny-ade-onnx/resolve/a8e2807/model.onnx
+          curl --fail --location --retry 3 -o public/vision/UPERNET-LICENSE.txt https://huggingface.co/JElvis/upernet-convnext-tiny-ade-onnx/resolve/a8e2807/LICENSE
       - name: Test color correction
         run: bun test src/engine/colorCorrection.test.ts
       - name: Build
