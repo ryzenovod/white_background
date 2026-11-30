@@ -107,7 +107,8 @@ function refineMask(image:CanvasImageSource, wall:PersonMask, person?:PersonMask
     // Do not expand wall segmentation across narrow non-person objects such as
     // wooden trim, lamps and furniture. Refine only the uncertain person border.
     const p=people[i];
-    if(nearPeople[i]<0.12 || (p<0.08 && wallOnly[i]<0.30)) result[i]=raw[i];
+    if (nearWall[i]<0.18 || nearObject[i]<0.18) result[i]=raw[i];
+    else if (nearPeople[i]<0.12 && (raw[i]<0.03 || raw[i]>0.97) && Math.abs(dp[i]-dw[i])<6) result[i]=raw[i];
     else result[i]=edge;
   }
   return {width:w,height:h,data:result};

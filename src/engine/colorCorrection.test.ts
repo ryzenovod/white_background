@@ -278,3 +278,15 @@ test('semantic wall mask prevents color-matched furniture and floor from being w
   const i=(15*w+50)*4;
   assert.ok(Math.abs(srgbToLab(out[i],out[i+1],out[i+2]).b)<5);
 });
+
+test('studio wall keeps a continuous neutral gradient without speckles', () => {
+  const w=320,h=180,src=new Uint8ClampedArray(w*h*4),data=new Float32Array(w*h).fill(1);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const q=.64+.36*(1-Math.hypot((x-w/2)/w,(y-h/2)/h));
+    const i=(y*w+x)*4;src[i]=238*q;src[i+1]=207*q;src[i+2]=155*q;src[i+3]=255;
+  }
+  const out=processImageBuffer(src,w,h,{settings:DEFAULT_SETTINGS,wallMask:{width:w,height:h,data}}).output;
+  let worst=0;
+  for(let i=0;i<out.length;i+=4){const l=srgbToLab(out[i],out[i+1],out[i+2]);worst=Math.max(worst,Math.abs(l.b));assert.ok(l.L>80);}
+  assert.ok(worst<4,'Maximum residual yellow '+worst);
+});

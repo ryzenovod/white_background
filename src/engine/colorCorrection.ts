@@ -1,3 +1,4 @@
+import { detectTrim } from './trimProtection';
 import type {
   CorrectionSettings,
   ExportFormat,
@@ -654,18 +655,22 @@ export function processImageBuffer(
   const lw = Math.max(1, Math.round(width * Math.min(1, 512 / Math.max(width, height))));
   const lh = Math.max(1, Math.round(height * Math.min(1, 512 / Math.max(width, height))));
   let illumination: Float32Array | undefined;
+  let trimMask: Float32Array | undefined;
   if (wallMask) {
     const local = new Float32Array(lw * lh);
+    const warmth = new Float32Array(lw * lh);
     for (let y = 0; y < lh; y++) for (let x = 0; x < lw; x++) {
       const i = (Math.round(y * (height - 1) / Math.max(1, lh - 1)) * width +
         Math.round(x * (width - 1) / Math.max(1, lw - 1))) * 4;
       const lab = srgbToLab(source[i], source[i+1], source[i+2]);
       local[y * lw + x] = lab.L;
+      warmth[y * lw + x] = lab.b;
     }
     const fine = boxBlurMask(local, lw, lh, Math.max(2, Math.round(Math.max(lw, lh) * 0.014)));
     const broad = boxBlurMask(local, lw, lh, Math.max(4, Math.round(Math.max(lw, lh) * 0.037)));
     illumination = new Float32Array(local.length);
     for (let i = 0; i < local.length; i++) illumination[i] = Math.max(fine[i], broad[i]);
+    trimMask = detectTrim(local, warmth, lw, lh);
 
   }
   const output = new Uint8ClampedArray(source.length);
@@ -725,7 +730,8 @@ export function processImageBuffer(
         const darkInk = smoothstep(12, 25, lab.L) * (1 - smoothstep(10, 24, contrast));
         const redInk = 1 - smoothstep(0.50, 0.90, lab.a / Math.max(lab.b, 1)) * smoothstep(12, 25, chroma);
         const coolInk = 1 - Math.max(1 - smoothstep(-12, -3, lab.b), 1 - smoothstep(-13, -4, lab.a)) * smoothstep(7, 17, chroma);
-        const objectGuard = darkInk * redInk * coolInk;
+        const trim = trimMask ? sampleBilinear(trimMask, lw, lh, x * invW, ny) : 0;
+        const objectGuard = darkInk * redInk * coolInk * (1 - smoothstep(.1,.65,trim));
         const coreWall = smoothstep(0.18, 0.82, wall);
         // Keep uncertain edges conservative and avoid bleaching furniture or floors.
         m = coreWall * objectGuard;
