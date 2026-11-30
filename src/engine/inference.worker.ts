@@ -17,14 +17,60 @@ async function getRuntime(root:string){
  })().catch(e=>{runtime=undefined;throw e;});
  return runtime;
 }
+function status(q:Request,phase:string,loaded?:number,total?:number){
+ scope.postMessage({id:q.id,progress:{kind:q.kind,phase,loaded,total}});
+}
+async function fetchPart(url:string,expected:number):Promise<Uint8Array>{
+ let last:unknown;
+ for(let attempt=0;attempt<3;attempt++){
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),60000);
+  try{
+   const response=await fetch(url,{signal:controller.signal,cache:'force-cache'});
+   if(!response.ok)throw Error('HTTP '+response.status+' '+url);
+   const data=new Uint8Array(await response.arrayBuffer());
+   if(data.length!==expected)throw Error('Неполный файл модели: '+url);
+   return data;
+  }catch(e){last=e;}finally{clearTimeout(timer);}
+ }
+ throw Error('Не удалось скачать файл модели: '+String(last));
+}
+async function loadModel(q:Request):Promise<Uint8Array>{
+ status(q,'download',0);
+ const res=await fetch(new URL(q.kind+'.json',q.root).href,{cache:'no-cache'});
+ if(!res.ok)throw Error('Не удалось загрузить описание модели: HTTP '+res.status);
+ const manifest=await res.json() as {bytes:number;parts:{name:string;bytes:number}[]};
+ if(!Number.isSafeInteger(manifest.bytes)||manifest.bytes<1||manifest.bytes>400*1024*1024||!Array.isArray(manifest.parts)||!manifest.parts.length)throw Error('Некорректное описание модели');
+ const output=new Uint8Array(manifest.bytes);
+ let offset=0;
+ const parts=manifest.parts.map(p=>{
+  if(!/^(person|walls)-[0-9a-f]{20}\.bin$/.test(p.name)||!Number.isInteger(p.bytes)||p.bytes<1||p.bytes>8*1024*1024)throw Error('Некорректная часть модели');
+  const start=offset;offset+=p.bytes;return {...p,start};
+ });
+ if(offset!==output.length)throw Error('Некорректный размер модели');
+ let next=0,loaded=0;
+ status(q,'download',0,output.length);
+ await Promise.all(Array.from({length:Math.min(4,parts.length)},async()=>{
+  while(next<parts.length){
+   const p=parts[next++];
+   const bytes=await fetchPart(new URL(p.name,q.root).href,p.bytes);
+   output.set(bytes,p.start);loaded+=bytes.length;status(q,'download',loaded,output.length);
+  }
+ }));
+ return output;
+}
 async function run(q:Request){
  const ort=await getRuntime(q.root);
  let pending=sessions.get(q.kind);
  if(!pending){
-  pending=ort.InferenceSession.create(new URL(q.kind+'.onnx',q.root).href,{executionProviders:['wasm'],graphOptimizationLevel:'all'}).catch(e=>{sessions.delete(q.kind);throw e;});
+  pending=(async()=>{
+   const model=await loadModel(q);
+   status(q,'initialize');
+   return ort.InferenceSession.create(model,{executionProviders:['wasm'],graphOptimizationLevel:'all'});
+  })().catch(e=>{sessions.delete(q.kind);throw e;});
   sessions.set(q.kind,pending);
  }
  const session=await pending;
+ status(q,'inference');
  const tensor=new ort.Tensor('float32',q.input,q.dims);
  try{
   const result=await session.run({[session.inputNames[0]]:tensor});
