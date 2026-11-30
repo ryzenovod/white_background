@@ -1,4 +1,4 @@
-import { detectMaterialTrim } from './materialTrim';
+import { detectMaterialTrim, paintHueThreshold } from './materialTrim';
 import type {
   CorrectionSettings,
   ExportFormat,
@@ -656,6 +656,7 @@ export function processImageBuffer(
   const lh = Math.max(1, Math.round(height * Math.min(1, 512 / Math.max(width, height))));
   let illumination: Float32Array | undefined;
   let trimMask: Float32Array | undefined;
+  let hueLimit=.55,paintA=0,paintB=0;
   if (wallMask) {
     const local = new Float32Array(lw * lh);
     const warmth = new Float32Array(lw * lh);
@@ -674,6 +675,9 @@ export function processImageBuffer(
     const broad = boxBlurMask(local, lw, lh, Math.max(4, Math.round(Math.max(lw, lh) * 0.037)));
     illumination = new Float32Array(local.length);
     for (let i = 0; i < local.length; i++) illumination[i] = Math.max(fine[i], broad[i]);
+    hueLimit=paintHueThreshold(local,red,warmth,wallPrior);
+    let count=0;for(let i=0;i<local.length;i++)if(wallPrior[i]>.9&&local[i]>45&&local[i]<96){paintA+=red[i];paintB+=warmth[i];count++;}
+    if(count){paintA/=count;paintB/=count;}
     trimMask = detectMaterialTrim(local, red, warmth, lw, lh, wallPrior);
 
   }
@@ -732,8 +736,8 @@ export function processImageBuffer(
         // A shadow has smooth luminance, whereas dark ink usually has a
         // sharp local drop. Protect low-chroma dark ink more aggressively.
         const darkInk = smoothstep(12, 25, lab.L) * (1 - smoothstep(10, 24, contrast));
-        const redInk = 1 - smoothstep(0.50, 0.90, lab.a / Math.max(lab.b, 1)) * smoothstep(12, 25, chroma);
-        const coolInk = 1 - Math.max(1 - smoothstep(-12, -3, lab.b), 1 - smoothstep(-13, -4, lab.a)) * smoothstep(7, 17, chroma);
+        const redInk = 1 - smoothstep(hueLimit+.16, hueLimit+.40, lab.a / Math.max(lab.b, 1)) * smoothstep(Math.max(16,Math.abs(paintA)+10),Math.max(28,Math.abs(paintA)+22),chroma);
+        const coolInk = 1 - Math.max(1 - smoothstep(Math.min(-12,paintB-12), Math.min(-3,paintB-4), lab.b), 1 - smoothstep(Math.min(-13,paintA-13), Math.min(-4,paintA-4), lab.a)) * smoothstep(7, 17, chroma);
         const trim = trimMask ? sampleBilinear(trimMask, lw, lh, x * invW, ny) : 0;
         const objectGuard = darkInk * redInk * coolInk * (1 - smoothstep(.1,.65,trim));
         const coreWall = smoothstep(0.18, 0.82, wall);

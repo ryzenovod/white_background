@@ -16,7 +16,7 @@ try{
    ['demo_team_meeting_1796029503121.jpg',[[.75,.14],[.49,.45],[.95,.59]],[[.79,.69],[.76,.84],[.10,.87],[.29,.51],[.428,.20],[.94,.865]]]
   ];
   const results=[];
-  const {graphRegions,detectMaterialTrim}=await import('/src/engine/materialTrim.ts');
+  const {detectMaterialTrim}=await import('/src/engine/materialTrim.ts');
 
   for(const [name,walls,objects] of specs){
     const img=new Image();img.src='/src/assets/images/'+name;await img.decode();

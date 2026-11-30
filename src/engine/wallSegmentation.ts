@@ -1,4 +1,6 @@
 import type { PersonMask } from './colorCorrection';
+import { graphRegions } from './materialTrim';
+import { srgbToLab } from './colorCorrection';
 
 let sessionPromise: Promise<{ort: typeof import('onnxruntime-web/wasm'); session: import('onnxruntime-web').InferenceSession}> | undefined;
 async function getSession() {
@@ -109,6 +111,20 @@ function refineMask(image:CanvasImageSource, wall:PersonMask, person?:PersonMask
     const p=people[i];
     if(nearPeople[i]<0.12 || (p<0.08 && wallOnly[i]<0.30)) result[i]=raw[i];
     else result[i]=edge;
+  }
+  // Vote on edge-connected image regions rather than leave a soft semantic
+  // border in the middle of a painted surface. Person edges retain the
+  // separately refined mask, so region voting cannot make a person halo.
+  const L=new Float32Array(n),A=new Float32Array(n),B=new Float32Array(n);
+  for(let i=0;i<n;i++){const v=srgbToLab(rgb[i*4],rgb[i*4+1],rgb[i*4+2]);L[i]=v.L;A[i]=v.a;B[i]=v.b;}
+  const labels=graphRegions(L,A,B,w,h,450);
+  const size=new Int32Array(n),sum=new Float32Array(n),certain=new Int32Array(n),personCount=new Int32Array(n);
+  for(let i=0;i<n;i++){const id=labels[i];size[id]++;sum[id]+=raw[i];if(raw[i]>.8)certain[id]++;if(people[i]>.25)personCount[id]++;}
+  for(let i=0;i<n;i++){
+   const id=labels[i],mean=sum[id]/size[id];
+   if(nearPeople[i]>.12||personCount[id]/size[id]>.05)continue;
+   if(size[id]>=30&&mean>.62&&certain[id]/size[id]>.35)result[i]=1;
+   else if(size[id]>=30&&mean<.12)result[i]=0;
   }
   return {width:w,height:h,data:result};
 }

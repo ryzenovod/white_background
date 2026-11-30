@@ -290,3 +290,10 @@ test('studio wall keeps a continuous neutral gradient without speckles', () => {
   for(let i=0;i<out.length;i+=4){const l=srgbToLab(out[i],out[i+1],out[i+2]);worst=Math.max(worst,Math.abs(l.b));assert.ok(l.L>80);}
   assert.ok(worst<4,'Maximum residual yellow '+worst);
 });
+
+test('tinted neutral walls remain neutral even at the edges of a smooth gradient', () => {
+ const w=180,h=150,src=new Uint8ClampedArray(w*h*4),data=new Float32Array(w*h).fill(1);
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4,q=.70+.30*(1-Math.hypot((x-w/2)/w,(y-h/2)/h));src[i]=226*q;src[i+1]=194*q;src[i+2]=187*q;src[i+3]=255;}
+ const out=processImageBuffer(src,w,h,{settings:DEFAULT_SETTINGS,wallMask:{width:w,height:h,data}}).output;
+ for(let i=0;i<out.length;i+=4){const l=srgbToLab(out[i],out[i+1],out[i+2]);assert.ok(Math.abs(l.a)<4&&Math.abs(l.b)<4,'Tinted wall must not have speckles');}
+});
