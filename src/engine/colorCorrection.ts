@@ -1,4 +1,4 @@
-import { detectTrim } from './trimProtection';
+import { detectMaterialTrim } from './materialTrim';
 import type {
   CorrectionSettings,
   ExportFormat,
@@ -659,18 +659,20 @@ export function processImageBuffer(
   if (wallMask) {
     const local = new Float32Array(lw * lh);
     const warmth = new Float32Array(lw * lh);
+    const red = new Float32Array(lw * lh);
     for (let y = 0; y < lh; y++) for (let x = 0; x < lw; x++) {
       const i = (Math.round(y * (height - 1) / Math.max(1, lh - 1)) * width +
         Math.round(x * (width - 1) / Math.max(1, lw - 1))) * 4;
       const lab = srgbToLab(source[i], source[i+1], source[i+2]);
       local[y * lw + x] = lab.L;
       warmth[y * lw + x] = lab.b;
+      red[y * lw + x] = lab.a;
     }
     const fine = boxBlurMask(local, lw, lh, Math.max(2, Math.round(Math.max(lw, lh) * 0.014)));
     const broad = boxBlurMask(local, lw, lh, Math.max(4, Math.round(Math.max(lw, lh) * 0.037)));
     illumination = new Float32Array(local.length);
     for (let i = 0; i < local.length; i++) illumination[i] = Math.max(fine[i], broad[i]);
-    trimMask = detectTrim(local, warmth, lw, lh);
+    trimMask = detectMaterialTrim(local, red, warmth, lw, lh);
 
   }
   const output = new Uint8ClampedArray(source.length);
