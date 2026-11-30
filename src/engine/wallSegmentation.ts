@@ -70,11 +70,12 @@ function refineMask(image:CanvasImageSource, wall:PersonMask, person?:PersonMask
   const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)throw Error('Canvas unavailable');
   ctx.drawImage(image,0,0,w,h);const rgb=ctx.getImageData(0,0,w,h).data;
   canvas.width=0;canvas.height=0;
-  const n=w*h,raw=new Float32Array(n),inverse=new Float32Array(n);
+  const n=w*h,raw=new Float32Array(n),inverse=new Float32Array(n),wallOnly=new Float32Array(n),people=new Float32Array(n);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const nx=x/Math.max(1,w-1),ny=y/Math.max(1,h-1),i=y*w+x;
     const p=person?sample(person,nx,ny):0;
-    raw[i]=sample(wall,nx,ny)*(1-p);
+    wallOnly[i]=sample(wall,nx,ny);people[i]=p;
+    raw[i]=wallOnly[i]*(1-p);
     inverse[i]=1-raw[i];
   }
   const radius=Math.max(4,Math.round(Math.max(w,h)*0.024));
@@ -89,12 +90,18 @@ function refineMask(image:CanvasImageSource, wall:PersonMask, person?:PersonMask
     for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;if(x){update(dw,i,i-1,edgesX[i]);update(dp,i,i-1,edgesX[i]);}if(y){update(dw,i,i-w,edgesY[i]);update(dp,i,i-w,edgesY[i]);}}
     for(let y=h-1;y>=0;y--)for(let x=w-1;x>=0;x--){const i=y*w+x;if(x<w-1){update(dw,i,i+1,edgesX[i+1]);update(dp,i,i+1,edgesX[i+1]);}if(y<h-1){update(dw,i,i+w,edgesY[i+w]);update(dp,i,i+w,edgesY[i+w]);}}
   }
+  const nearPeople=maxFilter(people,w,h,Math.max(2,Math.round(radius*0.55)));
   const result=new Float32Array(n);
   for(let i=0;i<n;i++){
     if(dw[i]>1e5&&dp[i]>1e5){result[i]=raw[i];continue;}
     // A soft transition of roughly one pixel, not a wide feather.
     const t=Math.max(0,Math.min(1,0.5+(dp[i]-dw[i])/3));
-    result[i]=t*t*(3-2*t);
+    const edge=t*t*(3-2*t);
+    // Do not expand wall segmentation across narrow non-person objects such as
+    // wooden trim, lamps and furniture. Refine only the uncertain person border.
+    const p=people[i];
+    if(nearPeople[i]<0.12 || (p<0.08 && wallOnly[i]<0.30)) result[i]=raw[i];
+    else result[i]=edge;
   }
   return {width:w,height:h,data:result};
 }
