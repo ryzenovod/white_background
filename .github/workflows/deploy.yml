@@ -42,6 +42,16 @@ jobs:
         run: bun test src/engine/colorCorrection.test.ts
       - name: Build
         run: bun run build
+      - name: Browser smoke test for local person segmentation
+        run: |
+          bun add --dev --exact playwright@1.51.1
+          bunx playwright install chromium
+          bun run dev -- --port 4173 > /tmp/white-background-vite.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:4173/ >/dev/null && break
+            sleep 1
+          done
+          node scripts/test-person-browser.mjs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
