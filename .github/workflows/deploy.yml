@@ -45,7 +45,7 @@ jobs:
           rm public/vision/selfie_multiclass_256x256.tflite
       - name: Install local scene segmentation
         run: |
-          bun add --exact onnxruntime-web@1.22.0
+          bun add --exact onnxruntime-web@1.31.1
           mkdir -p public/vision/ort
           cp node_modules/onnxruntime-web/dist/ort-wasm* public/vision/ort/
           curl --fail --location --retry 3 -o public/vision/walls.onnx https://huggingface.co/JElvis/upernet-convnext-tiny-ade-onnx/resolve/a8e2807/model.onnx
@@ -56,7 +56,7 @@ jobs:
         run: bun run build
       - name: Browser smoke test for local person segmentation
         run: |
-          bun add --dev --exact playwright@1.51.1
+          bun add --dev --exact playwright@1.65.1
           bunx playwright install --with-deps chromium firefox webkit
           bun run dev -- --port 4173 > /tmp/white-background-vite.log 2>&1 &
           for i in $(seq 1 30); do

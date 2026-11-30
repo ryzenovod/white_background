@@ -8,6 +8,7 @@ async function getSession() {
     sessionPromise = (async () => {
       const ort = await import('onnxruntime-web/wasm');
       ort.env.wasm.numThreads = 1;
+      ort.env.wasm.proxy = true;
       ort.env.wasm.wasmPaths = new URL('./vision/ort/', document.baseURI).href;
       const session = await ort.InferenceSession.create(new URL('./vision/walls.onnx', document.baseURI).href, {executionProviders:['wasm'],graphOptimizationLevel:'all'});
       return {ort,session};

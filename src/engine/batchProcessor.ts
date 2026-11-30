@@ -21,6 +21,29 @@ import {
 
 const THUMB_MAX_SIDE = 180;
 const PREVIEW_MAX_SIDE = 1280;
+type PhotoMasks = { width: number; height: number; personMask: PersonMask; wallMask: PersonMask };
+let cachedMasks: { file: File; value: Promise<PhotoMasks>; width: number; height: number } | undefined;
+let segmentationQueue: Promise<unknown> = Promise.resolve();
+
+// Keep only the latest mask pair. Reuse it on full-resolution preview/export
+// when dimensions match exactly and serialize model calls to avoid contention.
+function getPhotoMasks(file: File, canvas: HTMLCanvasElement): Promise<PhotoMasks> {
+  const width = canvas.width, height = canvas.height;
+  if (cachedMasks?.file === file && cachedMasks.width === width && cachedMasks.height === height) return cachedMasks.value;
+  const value = segmentationQueue.catch(() => undefined).then(async () => {
+    const start = performance.now();
+    const personMask = await buildPersonMask(canvas, width, height);
+    const personMs = performance.now() - start;
+    const wallMask = await buildWallMask(canvas, personMask);
+    console.info('SEGMENTATION_TIMING', JSON.stringify({width,height,personMs:Math.round(personMs),wallMs:Math.round(performance.now()-start-personMs)}));
+    return {width,height,personMask,wallMask};
+  });
+  cachedMasks = {file,value,width,height};
+  segmentationQueue = value;
+  void value.catch(() => { if (cachedMasks?.value === value) cachedMasks = undefined; });
+  return value;
+}
+
 
 function yieldToMain(): Promise<void> {
   return new Promise((resolve) => {
@@ -103,8 +126,7 @@ export async function decodePreviewSource(photo: PhotoItem): Promise<DecodedPrev
     if (!ctx) throw new Error('Canvas 2D недоступен');
     ctx.drawImage(bitmap, 0, 0, pw, ph);
     const originalData = ctx.getImageData(0, 0, pw, ph);
-    const personMask = await buildPersonMask(canvas, pw, ph);
-    const wallMask = await buildWallMask(canvas, personMask);
+    const {personMask,wallMask} = await getPhotoMasks(photo.file, canvas);
 
     canvas.width = 0;
     canvas.height = 0;
@@ -313,8 +335,7 @@ export async function processBatchToZip(
         bitmap.close();
         bitmap = null;
 
-        const personMask = await buildPersonMask(workCanvas, origW, origH);
-        const wallMask = await buildWallMask(workCanvas, personMask);
+        const {wallMask} = await getPhotoMasks(photo.file, workCanvas);
         const imgData = ctx.getImageData(0, 0, origW, origH);
         const result = processImageBuffer(imgData.data, origW, origH, {
           settings,

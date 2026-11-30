@@ -10,7 +10,7 @@ async function run(browserType, count) {
  try {
   const page=await browser.newPage({acceptDownloads:true,viewport:{width:1440,height:1000}});
   const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.log('BROWSER_ERROR',browserType.name(),e.message);});
-  page.on('console',m=>{if(m.type()==='error'||m.type()==='warning')console.log('BROWSER_CONSOLE',browserType.name(),m.type(),m.text());});
+  page.on('console',m=>{if(m.type()==='error'||m.type()==='warning'||m.text().startsWith('SEGMENTATION_TIMING'))console.log('BROWSER_CONSOLE',browserType.name(),m.type(),m.text());});
   page.on('requestfailed',r=>console.log('REQUEST_FAILED',browserType.name(),r.url(),r.failure()?.errorText));
   page.on('response',r=>{if(r.status()>=400)console.log('HTTP_ERROR',browserType.name(),r.status(),r.url());});
   await page.goto('http://127.0.0.1:4174/white_background/');
