@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { buildWallMask } from './wallSegmentation';
 import { buildPersonMask } from './personSegmentation';
 import type { PersonMask } from './colorCorrection';
 import type {
@@ -81,6 +82,7 @@ export interface DecodedPreviewSource {
   height: number;
   originalData: ImageData;
   personMask: PersonMask;
+  wallMask: PersonMask;
 }
 
 /**
@@ -102,6 +104,7 @@ export async function decodePreviewSource(photo: PhotoItem): Promise<DecodedPrev
     ctx.drawImage(bitmap, 0, 0, pw, ph);
     const originalData = ctx.getImageData(0, 0, pw, ph);
     const personMask = await buildPersonMask(canvas, pw, ph);
+    const wallMask = await buildWallMask(canvas);
 
     canvas.width = 0;
     canvas.height = 0;
@@ -112,6 +115,7 @@ export async function decodePreviewSource(photo: PhotoItem): Promise<DecodedPrev
       height: ph,
       originalData,
       personMask,
+      wallMask,
     };
   } finally {
     bitmap.close();
@@ -137,6 +141,7 @@ export function renderPreviewBuffers(
     referenceWall,
     generateMaskOverlay: true,
     personMask: source.personMask,
+    wallMask: source.wallMask,
   });
   const processingMs = Math.round(performance.now() - t0);
 
@@ -310,6 +315,7 @@ export async function processBatchToZip(
         bitmap = null;
 
         const personMask = await buildPersonMask(workCanvas, origW, origH);
+        const wallMask = await buildWallMask(workCanvas);
         const imgData = ctx.getImageData(0, 0, origW, origH);
         const result = processImageBuffer(imgData.data, origW, origH, {
           settings,
@@ -317,6 +323,7 @@ export async function processBatchToZip(
           referenceWall,
           generateMaskOverlay: false,
           personMask,
+          wallMask,
         });
 
         // Write corrected pixels back into the same ImageData buffer to avoid extra allocation

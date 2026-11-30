@@ -577,6 +577,7 @@ export interface PersonMask {
 
 export interface ProcessImageOptions {
   personMask?: PersonMask;
+  wallMask?: PersonMask;
   settings: CorrectionSettings;
   wallSampleOverride?: WallColorSample | null;
   referenceWall?: WallColorSample | null;
@@ -602,7 +603,7 @@ export function processImageBuffer(
   height: number,
   options: ProcessImageOptions
 ): ProcessImageResult {
-  const { settings, wallSampleOverride, referenceWall, generateMaskOverlay, personMask } = options;
+  const { settings, wallSampleOverride, referenceWall, generateMaskOverlay, personMask, wallMask } = options;
   if (personMask && (personMask.width < 1 || personMask.height < 1 || personMask.data.length !== personMask.width * personMask.height)) {
     throw new Error('Invalid person protection mask');
   }
@@ -690,6 +691,21 @@ export function processImageBuffer(
         const core = smoothstep(0.35, 0.79, pixelWall);
         const supported = smoothstep(0.16, 0.54, pixelWall) * smoothstep(0.35, 0.74, spatial);
         m = Math.max(core, supported);
+      }
+
+      if (wallMask) {
+        const wall = sampleBilinear(wallMask.data, wallMask.width, wallMask.height, x * invW, ny);
+        // Wall semantics drive the correction, not pixel color. Preserve dark
+        // lettering and clearly non-paint colors even inside the coarse wall mask.
+        const chroma = Math.hypot(lab.a, lab.b);
+        const darkInk = smoothstep(25, 49, lab.L);
+        const redInk = 1 - smoothstep(0.45, 0.85, lab.a / Math.max(lab.b, 1)) * smoothstep(10, 22, chroma);
+        const coolInk = 1 - Math.max(1 - smoothstep(-12, -3, lab.b), 1 - smoothstep(-13, -4, lab.a)) * smoothstep(7, 17, chroma);
+        const objectGuard = darkInk * redInk * coolInk;
+        const coreWall = smoothstep(0.45, 0.87, wall);
+        // Keep uncertain edges conservative and avoid bleaching furniture or floors.
+        m = coreWall * objectGuard * (0.75 + 0.25 * smoothstep(0.15, 0.75, pixelWall));
+        if (wall > 0.88 && objectGuard > 0.98) m = 1;
       }
 
       // Semantic protection is a veto, independent of the color similarity or

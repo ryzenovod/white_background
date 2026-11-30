@@ -2,7 +2,7 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [main, fix/person-protection]
+    branches: [main, fix/semantic-walls]
   workflow_dispatch:
 
 permissions:
@@ -38,6 +38,12 @@ jobs:
           mkdir -p public/vision/wasm
           cp node_modules/@mediapipe/tasks-vision/wasm/* public/vision/wasm/
           curl --fail --location --retry 3 -o public/vision/selfie_multiclass_256x256.tflite https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite
+      - name: Install local scene segmentation
+        run: |
+          bun add --exact onnxruntime-web@1.22.0
+          mkdir -p public/vision/ort
+          cp node_modules/onnxruntime-web/dist/ort-wasm* public/vision/ort/
+          curl --fail --location --retry 3 -o public/vision/walls.onnx https://huggingface.co/Xenova/segformer-b2-finetuned-ade-512-512/resolve/main/onnx/model_quantized.onnx
       - name: Test color correction
         run: bun test src/engine/colorCorrection.test.ts
       - name: Build

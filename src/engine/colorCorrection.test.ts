@@ -266,3 +266,15 @@ test('semantic person mask vetoes whitening even when skin and wall have identic
   const i=(10*w+10)*4;
   assert.ok(Math.abs(srgbToLab(out[i],out[i+1],out[i+2]).b)<5);
 });
+
+test('semantic wall mask prevents color-matched furniture and floor from being whitened', () => {
+  const w=100,h=80;
+  const src=new Uint8ClampedArray(w*h*4);
+  fillRect(src,w,0,0,w,h,230,194,122);
+  const data=new Float32Array(w*h);
+  for(let y=0;y<45;y++)for(let x=0;x<w;x++)data[y*w+x]=1;
+  const out=processImageBuffer(src,w,h,{settings:DEFAULT_SETTINGS,wallMask:{width:w,height:h,data}}).output;
+  assert.deepEqual(out.slice(60*w*4),src.slice(60*w*4));
+  const i=(15*w+50)*4;
+  assert.ok(Math.abs(srgbToLab(out[i],out[i+1],out[i+2]).b)<5);
+});
