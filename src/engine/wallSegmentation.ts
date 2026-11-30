@@ -15,7 +15,7 @@ async function getSession() {
 }
 
 /** ADE20K semantic segmentation: label 0 = wall. Every other class is excluded. */
-export async function buildWallMask(image: CanvasImageSource): Promise<PersonMask> {
+export async function buildWallMask(image: CanvasImageSource, personMask?: PersonMask): Promise<PersonMask> {
   const {ort,session}=await getSession();
   const size=512, plane=size*size;
   const canvas=document.createElement('canvas');
@@ -42,5 +42,59 @@ export async function buildWallMask(image: CanvasImageSource): Promise<PersonMas
     const t=Math.max(0,Math.min(1,(gap+0.15)/1.25));
     mask[i]=t*t*(3-2*t);
   }
-  return {width:w,height:h,data:mask};
+  return refineMask(image, {width:w,height:h,data:mask}, personMask);
+}
+
+// Edge-aware geodesic refinement. Erode both semantic classes to obtain reliable
+// seeds, then propagate through the narrow uncertain band along actual RGB edges.
+// This avoids the wide yellow cutout produced by a dilated selfie mask.
+function sample(mask: PersonMask,x:number,y:number):number {
+  const gx=x*(mask.width-1),gy=y*(mask.height-1);
+  const ix=Math.floor(gx),iy=Math.floor(gy),jx=Math.min(ix+1,mask.width-1),jy=Math.min(iy+1,mask.height-1);
+  const u=gx-ix,v=gy-iy,d=mask.data,w=mask.width;
+  return (d[iy*w+ix]*(1-u)+d[iy*w+jx]*u)*(1-v)+(d[jy*w+ix]*(1-u)+d[jy*w+jx]*u)*v;
+}
+function maxFilter(src:Float32Array,w:number,h:number,r:number):Float32Array {
+  const a=new Float32Array(src.length),b=new Float32Array(src.length);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let v=0;for(let k=-r;k<=r;k++)v=Math.max(v,src[y*w+Math.max(0,Math.min(w-1,x+k))]);a[y*w+x]=v;}
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let v=0;for(let k=-r;k<=r;k++)v=Math.max(v,a[Math.max(0,Math.min(h-1,y+k))*w+x]);b[y*w+x]=v;}
+  return b;
+}
+function refineMask(image:CanvasImageSource, wall:PersonMask, person?:PersonMask):PersonMask {
+  const canvas=document.createElement('canvas');
+  // Preserve the image aspect ratio used by the person model.
+  const iw=(image as HTMLCanvasElement).width || (image as HTMLImageElement).naturalWidth || 512;
+  const ih=(image as HTMLCanvasElement).height || (image as HTMLImageElement).naturalHeight || 512;
+  const scale=Math.min(1,768/Math.max(iw,ih)),w=Math.max(1,Math.round(iw*scale)),h=Math.max(1,Math.round(ih*scale));
+  canvas.width=w;canvas.height=h;
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)throw Error('Canvas unavailable');
+  ctx.drawImage(image,0,0,w,h);const rgb=ctx.getImageData(0,0,w,h).data;
+  canvas.width=0;canvas.height=0;
+  const n=w*h,raw=new Float32Array(n),inverse=new Float32Array(n);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const nx=x/Math.max(1,w-1),ny=y/Math.max(1,h-1),i=y*w+x;
+    const p=person?sample(person,nx,ny):0;
+    raw[i]=sample(wall,nx,ny)*(1-p);
+    inverse[i]=1-raw[i];
+  }
+  const radius=Math.max(4,Math.round(Math.max(w,h)*0.024));
+  const nearWall=maxFilter(raw,w,h,radius),nearObject=maxFilter(inverse,w,h,radius);
+  const dw=new Float32Array(n),dp=new Float32Array(n);
+  for(let i=0;i<n;i++){dw[i]=nearObject[i]<0.18?0:1e6;dp[i]=nearWall[i]<0.18?0:1e6;}
+  const edgesX=new Float32Array(n),edgesY=new Float32Array(n);
+  function cost(i:number,j:number){let d=0;for(let c=0;c<3;c++)d+=Math.abs(rgb[4*i+c]-rgb[4*j+c]);return 1+Math.pow(d/12,1.65);}
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;if(x>0)edgesX[i]=cost(i,i-1);if(y>0)edgesY[i]=cost(i,i-w);}
+  function update(d:Float32Array,i:number,j:number,c:number){d[i]=Math.min(d[i],d[j]+c);}
+  for(let p=0;p<4;p++){
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=y*w+x;if(x){update(dw,i,i-1,edgesX[i]);update(dp,i,i-1,edgesX[i]);}if(y){update(dw,i,i-w,edgesY[i]);update(dp,i,i-w,edgesY[i]);}}
+    for(let y=h-1;y>=0;y--)for(let x=w-1;x>=0;x--){const i=y*w+x;if(x<w-1){update(dw,i,i+1,edgesX[i+1]);update(dp,i,i+1,edgesX[i+1]);}if(y<h-1){update(dw,i,i+w,edgesY[i+w]);update(dp,i,i+w,edgesY[i+w]);}}
+  }
+  const result=new Float32Array(n);
+  for(let i=0;i<n;i++){
+    if(dw[i]>1e5&&dp[i]>1e5){result[i]=raw[i];continue;}
+    // A soft transition of roughly one pixel, not a wide feather.
+    const t=Math.max(0,Math.min(1,0.5+(dp[i]-dw[i])/3));
+    result[i]=t*t*(3-2*t);
+  }
+  return {width:w,height:h,data:result};
 }

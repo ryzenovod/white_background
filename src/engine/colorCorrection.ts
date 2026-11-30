@@ -718,13 +718,15 @@ export function processImageBuffer(
         const localL = illumination ? sampleBilinear(illumination, lw, lh, x * invW, ny) : lab.L;
         const contrast = Math.max(0, localL - lab.L);
         // Dark local detail is protected; broad, smooth shadows may be very dark.
-        const darkInk = smoothstep(14, 27, lab.L) * (1 - smoothstep(4, 13, contrast));
-        const redInk = 1 - smoothstep(0.45, 0.85, lab.a / Math.max(lab.b, 1)) * smoothstep(10, 22, chroma);
+        // A shadow has smooth luminance, whereas dark ink usually has a
+        // sharp local drop. Protect low-chroma dark ink more aggressively.
+        const darkInk = smoothstep(12, 25, lab.L) * (1 - smoothstep(10, 24, contrast));
+        const redInk = 1 - smoothstep(0.50, 0.90, lab.a / Math.max(lab.b, 1)) * smoothstep(12, 25, chroma);
         const coolInk = 1 - Math.max(1 - smoothstep(-12, -3, lab.b), 1 - smoothstep(-13, -4, lab.a)) * smoothstep(7, 17, chroma);
         const objectGuard = darkInk * redInk * coolInk;
-        const coreWall = smoothstep(0.45, 0.87, wall);
+        const coreWall = smoothstep(0.18, 0.82, wall);
         // Keep uncertain edges conservative and avoid bleaching furniture or floors.
-        m = coreWall * objectGuard * (0.75 + 0.25 * smoothstep(0.15, 0.75, pixelWall));
+        m = coreWall * objectGuard;
         if (wall > 0.88 && objectGuard > 0.98) m = 1;
       }
 

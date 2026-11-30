@@ -104,7 +104,7 @@ export async function decodePreviewSource(photo: PhotoItem): Promise<DecodedPrev
     ctx.drawImage(bitmap, 0, 0, pw, ph);
     const originalData = ctx.getImageData(0, 0, pw, ph);
     const personMask = await buildPersonMask(canvas, pw, ph);
-    const wallMask = await buildWallMask(canvas);
+    const wallMask = await buildWallMask(canvas, personMask);
 
     canvas.width = 0;
     canvas.height = 0;
@@ -140,7 +140,6 @@ export function renderPreviewBuffers(
     wallSampleOverride,
     referenceWall,
     generateMaskOverlay: true,
-    personMask: source.personMask,
     wallMask: source.wallMask,
   });
   const processingMs = Math.round(performance.now() - t0);
@@ -315,14 +314,13 @@ export async function processBatchToZip(
         bitmap = null;
 
         const personMask = await buildPersonMask(workCanvas, origW, origH);
-        const wallMask = await buildWallMask(workCanvas);
+        const wallMask = await buildWallMask(workCanvas, personMask);
         const imgData = ctx.getImageData(0, 0, origW, origH);
         const result = processImageBuffer(imgData.data, origW, origH, {
           settings,
           wallSampleOverride,
           referenceWall,
           generateMaskOverlay: false,
-          personMask,
           wallMask,
         });
 

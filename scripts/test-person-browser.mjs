@@ -12,7 +12,7 @@ try{
   const {processImageBuffer,DEFAULT_SETTINGS,srgbToLab}=await import('/src/engine/colorCorrection.ts');
   const specs=[
    ['demo_office_portrait_1796029501422.jpg',[[.88,.40],[.88,.80],[.32,.10]],[[.50,.25],[.49,.68],[.10,.87],[.31,.65]]],
-   ['demo_lobby_logo_1796029502622.jpg',[[.95,.09],[.89,.37],[.48,.35]],[[.85,.85],[.39,.79],[.23,.93],[.63,.25]]],
+   ['demo_lobby_logo_1796029502622.jpg',[[.95,.09],[.89,.37],[.48,.35]],[[.85,.85],[.39,.79],[.23,.93],[.59,.24],[.67,.26]]],
    ['demo_team_meeting_1796029503121.jpg',[[.75,.14],[.49,.45],[.95,.59]],[[.79,.69],[.76,.84],[.10,.87],[.29,.51]]]
   ];
   const results=[];
@@ -21,8 +21,8 @@ try{
     const canvas=document.createElement('canvas');canvas.width=img.naturalWidth;canvas.height=img.naturalHeight;
     const ctx=canvas.getContext('2d');ctx.drawImage(img,0,0);
     const original=ctx.getImageData(0,0,canvas.width,canvas.height);
-    const wallMask=await buildWallMask(canvas),personMask=await buildPersonMask(canvas,canvas.width,canvas.height);
-    const out=processImageBuffer(original.data,canvas.width,canvas.height,{settings:DEFAULT_SETTINGS,wallMask,personMask});
+    const personMask=await buildPersonMask(canvas,canvas.width,canvas.height),wallMask=await buildWallMask(canvas,personMask);
+    const out=processImageBuffer(original.data,canvas.width,canvas.height,{settings:DEFAULT_SETTINGS,wallMask});
     function roi([nx,ny]){
       let diff=0,yellow=0,origB=0,count=0,wall=0,person=0,origL=0,outL=0;
       for(let dy=-5;dy<=5;dy++)for(let dx=-5;dx<=5;dx++){
