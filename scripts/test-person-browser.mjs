@@ -45,6 +45,26 @@ try{
     ctx.putImageData(new ImageData(out.output,canvas.width,canvas.height),0,0);
     pc.drawImage(canvas,0,0,preview.width,preview.height);
     const after=preview.toDataURL('image/jpeg',0.65);
+    // Preserve native-resolution paired views for visual QA, rather than
+    // trying to judge fine edges from the 480-pixel JPEG thumbnail.
+    const crops=name.includes('office')?[
+      ['ceiling-and-cabinet',[0,0,.39,.62]],['face',[.43,.10,.65,.42]]
+    ]:name.includes('lobby')?[
+      ['ceiling-and-lamps',[.32,0,1,.20]],['furniture-and-logo',[.31,.10,1,.90]]
+    ]:[
+      ['ceiling-and-trim',[0,0,.45,.34]],['profile-and-mouth',[.60,.28,.81,.62]],['baseboard-and-frame',[.38,.16,1,.97]]
+    ];
+    const cropsQA=crops.map(([label,rect])=>{
+      const [x0,y0,x1,y1]=rect;
+      const x=Math.floor(x0*canvas.width),y=Math.floor(y0*canvas.height);
+      const cw=Math.min(canvas.width-x,Math.ceil((x1-x0)*canvas.width)),ch=Math.min(canvas.height-y,Math.ceil((y1-y0)*canvas.height));
+      const crop=document.createElement('canvas');crop.width=cw;crop.height=ch;
+      const cc=crop.getContext('2d');
+      cc.putImageData(original,-x,-y);
+      const before=crop.toDataURL('image/jpeg',.9);
+      cc.drawImage(canvas,x,y,cw,ch,0,0,cw,ch);
+      return {label,before,after:crop.toDataURL('image/jpeg',.9)};
+    });
     const broad=walls.map(([x,y])=>{let bad=0,total=0;for(let dy=-18;dy<=18;dy++)for(let dx=-18;dx<=18;dx++){const i=(Math.round(y*(canvas.height-1))+dy)*canvas.width*4+(Math.round(x*(canvas.width-1))+dx)*4;const l=srgbToLab(out.output[i],out.output[i+1],out.output[i+2]);if(Math.abs(l.b)>7||Math.abs(l.a)>7||l.L<75)bad++;total++;}return {x,y,bad:bad/total};});
     const rw=512,rh=Math.round(rw*canvas.height/canvas.width),L=new Float32Array(rw*rh),A=new Float32Array(rw*rh),B=new Float32Array(rw*rh),W=new Float32Array(rw*rh);
     for(let y=0;y<rh;y++)for(let x=0;x<rw;x++){const i=(Math.round(y*(canvas.height-1)/(rh-1))*canvas.width+Math.round(x*(canvas.width-1)/(rw-1)))*4,j=y*rw+x,l=srgbToLab(original.data[i],original.data[i+1],original.data[i+2]);L[j]=l.L;A[j]=l.a;B[j]=l.b;W[j]=wallMask.data[Math.round(y/(rh-1)*(wallMask.height-1))*wallMask.width+Math.round(x/(rw-1)*(wallMask.width-1))];}
@@ -90,11 +110,11 @@ try{
       }
       return {px,py,max,mean:sum/n,person:person/n,face:face/n,wall:wall/n};
     });
-    results.push({name,walls:walls.map(roi),objects:objects.map(roi),broad,detail,faceCheck,edgeCheck,stripCheck,coverage:out.wallCoveragePercent,before,after});
+    results.push({name,walls:walls.map(roi),objects:objects.map(roi),broad,detail,faceCheck,edgeCheck,stripCheck,coverage:out.wallCoveragePercent,before,after,cropsQA});
   }
   return results;
  });
- for(const r of results){console.log('QA_BEFORE '+r.name+' '+r.before);console.log('QA_AFTER '+r.name+' '+r.after);delete r.before;delete r.after;}
+ for(const r of results){console.log('QA_BEFORE '+r.name+' '+r.before);console.log('QA_AFTER '+r.name+' '+r.after);delete r.before;delete r.after;for(const crop of r.cropsQA){console.log('QA_CROP_BEFORE '+r.name+' '+crop.label+' '+crop.before);console.log('QA_CROP_AFTER '+r.name+' '+crop.label+' '+crop.after);}delete r.cropsQA;}
  console.log('SCENE_QA '+JSON.stringify(results));
  for(const r of results){
    for(const p of r.stripCheck)assert.ok(p.bad<.03,r.name+' boundary region defect '+JSON.stringify(p));
