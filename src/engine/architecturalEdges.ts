@@ -80,8 +80,10 @@ export function alignArchitecturalEdges(mask:Float32Array,L:Float32Array,A:Float
     if(offsets.length<5)continue;
     offsets.sort((x,y)=>x-y);
     const edge=q+offsets[Math.floor(offsets.length/2)];
+    // A fitted line is supported collectively; a weak gradient on one
+    // scanline is not evidence that the architectural edge disappears.
+    // Avoid alternating corrected/uncorrected columns in smooth lighting.
     const best=delta(at(a,edge-1),at(a,edge));
-    if(best<2)continue;
     const low=at(a,Math.max(0,edge-radius)),high=at(a,Math.min(across-1,edge+radius));
     if((line.sign?mask[high]-mask[low]:mask[low]-mask[high])<.55)continue;
     // Limit edits to the transition corridor, not objects entirely on one side.
@@ -93,7 +95,15 @@ export function alignArchitecturalEdges(mask:Float32Array,L:Float32Array,A:Float
      // to an occluding object, so don't cross it.
      let barrier=false;
      for(let k=Math.min(c,edge)+2;k<Math.max(c,edge)-1;k++)if(delta(at(a,k-1),at(a,k+1))>Math.max(12,best*1.1)){barrier=true;break;}
-     if(!barrier)output[i]=value;
+     if(!barrier){
+      // Taper the correction at the ends of the supported line and at
+      // the outer corridor, rather than leave a rectangular cutout.
+      const endWeight=Math.min(1,(a-line.start+1)/8,(line.end-a+1)/8);
+      const supportWeight=Math.min(1,votes/10);
+      const corridorWeight=Math.min(1,(radius-Math.abs(c-edge)+1)/4);
+      const weight=endWeight*supportWeight*corridorWeight;
+      output[i]=output[i]*(1-weight)+value*weight;
+     }
     }
    }
   }
