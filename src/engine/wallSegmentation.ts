@@ -122,6 +122,46 @@ function refineMask(image:CanvasImageSource, wall:PersonMask, person?:PersonMask
     refined=next;
   }
   refined=alignArchitecturalEdges(refined,L,A,B,nearPeople,w,h);
+  // Architectural alignment is a proposal, not authority to erase an object.
+  // Recover compact, edge-bounded regions (lamp fittings, furniture edges,
+  // wood highlights) even when the low-resolution scene model misses them.
+  // Compare each region with its actual perimeter, not a global paint color:
+  // smooth lighting/shadows on a wall do not have a closed contrast boundary.
+  const objectLabels=graphRegions(L,A,B,w,h,650);
+  const area=new Int32Array(n),perimeter=new Int32Array(n),strong=new Int32Array(n);
+  const wallContacts=new Int32Array(n),sumRaw=new Float32Array(n),sumL=new Float32Array(n),sumA=new Float32Array(n),sumB=new Float32Array(n);
+  const extL=new Float32Array(n),extA=new Float32Array(n),extB=new Float32Array(n);
+  const minX=new Int32Array(n).fill(w),minY=new Int32Array(n).fill(h),maxX=new Int32Array(n).fill(-1),maxY=new Int32Array(n).fill(-1);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=y*w+x,id=objectLabels[i];
+    area[id]++;sumRaw[id]+=raw[i];sumL[id]+=L[i];sumA[id]+=A[i];sumB[id]+=B[i];
+    minX[id]=Math.min(minX[id],x);minY[id]=Math.min(minY[id],y);maxX[id]=Math.max(maxX[id],x);maxY[id]=Math.max(maxY[id],y);
+    for(const j of [x>0?i-1:-1,x<w-1?i+1:-1,y>0?i-w:-1,y<h-1?i+w:-1]){
+      if(j<0||objectLabels[j]===id)continue;
+      perimeter[id]++;
+      if(Math.hypot(L[i]-L[j],A[i]-A[j],B[i]-B[j])>=7)strong[id]++;
+      if(raw[j]>.75&&nearPeople[j]<.12){
+        wallContacts[id]++;extL[id]+=L[j];extA[id]+=A[j];extB[id]+=B[j];
+      }
+    }
+  }
+  const protect=new Uint8Array(n);
+  for(let id=0;id<n;id++){
+    const a=area[id],p=perimeter[id],c=wallContacts[id];
+    if(a<18||a>n*.018||p<12||strong[id]/p<.52||c<8||c/p<.14)continue;
+    const bw=maxX[id]-minX[id]+1,bh=maxY[id]-minY[id]+1;
+    if(a/(bw*bh)<.18||Math.max(bw,bh)>Math.max(w,h)*.40)continue;
+    const dl=sumL[id]/a-extL[id]/c,da=sumA[id]/a-extA[id]/c,db=sumB[id]/a-extB[id]/c;
+    const hueShift=Math.hypot(da,db);
+    // Object-side semantic evidence or strongly distinct material appearance
+    // is required in addition to the sharp perimeter; do not veto paint just
+    // because it is slightly brighter or darker than neighboring paint.
+    if((sumRaw[id]/a<.58&&Math.hypot(dl,da,db)>10)||
+       (hueShift>15&&Math.abs(dl)>10)||
+       (dl < -30 && hueShift>7))protect[id]=1;
+  }
+  for(let i=0;i<n;i++)if(protect[objectLabels[i]])refined[i]=0;
+
   // Face micro-details can be brighter than skin and are not separate classes
   // in selfie segmentation. Protect them using actual local paint contrast.
   // Unlike dilating foreground, this leaves wall-colored pixels outside a face
