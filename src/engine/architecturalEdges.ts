@@ -63,12 +63,24 @@ export function alignArchitecturalEdges(mask:Float32Array,L:Float32Array,A:Float
     if(q<2||q>=across-2)continue;
     const votes=cumulative[Math.min(along,a+13)]-cumulative[Math.max(0,a-12)];
     if(votes<5)continue;
-    // Snap to the closest real edge, avoiding the stair-step of a coarse mask.
-    let edge=q,best=0;
-    for(let c=Math.max(2,q-2);c<=Math.min(across-3,q+2);c++){
-     const d=delta(at(a,c-1),at(a,c))-.6*Math.abs(c-q);
-     if(d>best){best=d;edge=c;}
+    // Use a robust local offset shared by neighboring scanlines. Independent
+    // peak selection creates teeth along straight edges and can jump to
+    // texture or lamp highlights. The median rejects isolated peaks.
+    const offsets:number[]=[];
+    for(let aa=Math.max(line.start,a-8);aa<=Math.min(line.end,a+8);aa++){
+     const qq=Math.round(line.r+line.s*aa);
+     if(qq<4||qq>=across-4||people[at(aa,qq)]>.08)continue;
+     let offset=0,peak=0;
+     for(let k=-2;k<=2;k++){
+      const d=delta(at(aa,qq+k-1),at(aa,qq+k))-.6*Math.abs(k);
+      if(d>peak){peak=d;offset=k;}
+     }
+     if(peak>=2)offsets.push(offset);
     }
+    if(offsets.length<5)continue;
+    offsets.sort((x,y)=>x-y);
+    const edge=q+offsets[Math.floor(offsets.length/2)];
+    const best=delta(at(a,edge-1),at(a,edge));
     if(best<2)continue;
     const low=at(a,Math.max(0,edge-radius)),high=at(a,Math.min(across-1,edge+radius));
     if((line.sign?mask[high]-mask[low]:mask[low]-mask[high])<.55)continue;
