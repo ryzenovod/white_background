@@ -130,16 +130,28 @@ function refineMask(image:CanvasImageSource, wall:PersonMask, person?:PersonMask
   const objectLabels=graphRegions(L,A,B,w,h,650);
   const area=new Int32Array(n),perimeter=new Int32Array(n),strong=new Int32Array(n);
   const wallContacts=new Int32Array(n),sumRaw=new Float32Array(n),sumL=new Float32Array(n),sumA=new Float32Array(n),sumB=new Float32Array(n);
+  // Measure continuity across region interfaces independently of the coarse
+  // semantic contour. A narrow patch that shares a low-contrast boundary
+  // with paint (or with furniture/ceiling) should follow that material.
+  const continuousWall=new Float32Array(n),continuousObject=new Float32Array(n);
+  const meanRefined=new Float32Array(n),regionPeople=new Int32Array(n);
   const extL=new Float32Array(n),extA=new Float32Array(n),extB=new Float32Array(n);
   const minX=new Int32Array(n).fill(w),minY=new Int32Array(n).fill(h),maxX=new Int32Array(n).fill(-1),maxY=new Int32Array(n).fill(-1);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){
     const i=y*w+x,id=objectLabels[i];
     area[id]++;sumRaw[id]+=raw[i];sumL[id]+=L[i];sumA[id]+=A[i];sumB[id]+=B[i];
+    meanRefined[id]+=refined[i];if(nearPeople[i]>.12)regionPeople[id]++;
     minX[id]=Math.min(minX[id],x);minY[id]=Math.min(minY[id],y);maxX[id]=Math.max(maxX[id],x);maxY[id]=Math.max(maxY[id],y);
     for(const j of [x>0?i-1:-1,x<w-1?i+1:-1,y>0?i-w:-1,y<h-1?i+w:-1]){
       if(j<0||objectLabels[j]===id)continue;
       perimeter[id]++;
-      if(Math.hypot(L[i]-L[j],A[i]-A[j],B[i]-B[j])>=7)strong[id]++;
+      const contrast=Math.hypot(L[i]-L[j],A[i]-A[j],B[i]-B[j]);
+      if(contrast>=7)strong[id]++;
+      if(contrast<6&&nearPeople[j]<.12){
+        const affinity=Math.exp(-contrast*contrast/18);
+        if(raw[j]>.82&&refined[j]>.82)continuousWall[id]+=affinity;
+        if(raw[j]<.22&&refined[j]<.18)continuousObject[id]+=affinity;
+      }
       if(raw[j]>.75&&nearPeople[j]<.12){
         wallContacts[id]++;extL[id]+=L[j];extA[id]+=A[j];extB[id]+=B[j];
       }
@@ -160,7 +172,30 @@ function refineMask(image:CanvasImageSource, wall:PersonMask, person?:PersonMask
        (hueShift>15&&Math.abs(dl)>10)||
        (dl < -30 && hueShift>7))protect[id]=1;
   }
-  for(let i=0;i<n;i++)if(protect[objectLabels[i]])refined[i]=0;
+  // Correct regional semantic errors only when an independently supported
+  // material continues across a genuinely weak interface. Never use a
+  // rectangular mask or a position-specific correction. Preserve closed
+  // objects and avoid reclassifying large surfaces or any person boundary.
+  const recover=new Int8Array(n);
+  for(let id=0;id<n;id++){
+    const a=area[id],p=perimeter[id];
+    if(a<18||a>n*.012||p<12||regionPeople[id]>0)continue;
+    const ww=continuousWall[id],oo=continuousObject[id];
+    const rawMean=sumRaw[id]/a,prior=meanRefined[id]/a;
+    const evidence=Math.max(ww,oo);
+    if(evidence<Math.max(3,p*.09))continue;
+    // Strong agreement with an adjacent real object can rescue a lamp
+    // body or wood highlight when the scene model labels part of it wall.
+    if(oo>4*ww+2&&rawMean<.82&&prior>.08)recover[id]=-1;
+    // Conversely, smooth paint continuation can fill the cutouts around
+    // furniture and trim. Do not override independently protected objects.
+    else if(!protect[id]&&ww>4*oo+2&&rawMean>.18&&prior<.92&&strong[id]/p<.65)recover[id]=1;
+  }
+  for(let i=0;i<n;i++){
+    const id=objectLabels[i];
+    if(protect[id]||recover[id]<0)refined[i]=0;
+    else if(recover[id]>0&&nearPeople[i]<.12)refined[i]=1;
+  }
 
   // Face micro-details can be brighter than skin and are not separate classes
   // in selfie segmentation. Protect them using actual local paint contrast.
